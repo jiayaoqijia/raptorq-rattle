@@ -1,0 +1,250 @@
+// Copyright 2026 The raptorq-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! One source block of K symbols of T bytes: its intermediate symbols, the encoding symbols made from them, and the
+//! block again from packets.
+
+use crate::matrix;
+use crate::params;
+use crate::params::Params;
+use crate::solve;
+
+ghost { from native.List use get_or };
+
+/// 0, 1, ..., n - 1
+fn ids(n: u32) -> Vec<u32>
+    ensures { result ≡ specs.range n }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        out.push(i);
+        i += 1;
+    }
+    out
+}
+
+/// D of the encoder: S + H zero symbols, the source block, then K' - K zero symbols
+fn encoder_d(prm: &Params, k: u32, t: usize, source: &Vec<u8>) -> Vec<u8>
+    requires kp { prm.now.k_prime ≡ specs.k_prime_of k }
+    requires fits { k ≤ prm.now.k_prime }
+    requires small { t ≤ 65535 }
+    ensures { result ≡ specs.encoder_d k t source.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_with_copies(0, (prm.s + prm.h) as usize * t);
+    out.extend_from_bytes(source);
+    out.extend_with_copies(0, (prm.k_prime - k) as usize * t);
+    out
+}
+
+/// The intermediate symbols C of a source block of k symbols of t bytes
+pub(crate) fn intermediate(k: u32, t: usize, source: &Vec<u8>) -> Option<Vec<u8>>
+    requires k { k ≤ 56403 }
+    requires t { t ≤ 65535 }
+    requires len { length source.now ≡ k * t }
+    ensures { (c : List ℕ) → result ≡ Some c → specs.Intermediate k t source.now c }
+{
+    let prm = Params::new(k);
+    let isis = ids(prm.k_prime);
+    let a = matrix::system(&prm, &isis);
+    let d = encoder_d(&prm, k, t, source);
+    let rows = prm.s as usize + prm.h as usize + isis.len();
+    let s = prm.s as usize;
+    solve::solve(a, d, rows, prm.l as usize, t, prm.w as usize, s, s + prm.h as usize)
+}
+
+/// The encoding symbol of internal symbol id x, made from the intermediate symbols c
+pub(crate) fn symbol(prm: &Params, c: &Vec<u8>, t: usize, x: u32) -> Vec<u8>
+    requires { length c.now ≡ prm.now.l * t }
+    ensures len { length result ≡ t }
+    ensures each { (b : ℕ) → b < t → get_or result b 0 ≡ specs.enc prm.now.k_prime c.now t x b }
+{
+    let idx = params::enc_indices(prm, x);
+    let l = prm.l as usize;
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_with_copies(0, t);
+    let mut n = 0;
+    while n < idx.len() {
+        let q = idx[n] as usize;
+        if q < l {
+            let base = q * t;
+            let mut b = 0;
+            while b < t {
+                let v = out[b] ^ c[base + b];
+                out[b] = v;
+                b += 1;
+            }
+        }
+        n += 1;
+    }
+    out
+}
+
+/// Whether every id fits in 24 bits
+pub(crate) fn all_small(esis: &Vec<u32>) -> bool
+    ensures { result ≡ true → (m : ℕ) → m < length esis.now → get_or esis.now m 0 < 16777216 }
+{
+    let mut m = 0;
+    while m < esis.len() {
+        if esis[m] >= 16777216 {
+            return false;
+        }
+        m += 1;
+    }
+    true
+}
+
+/// For each of the first k source symbols, the first packet that carries it, or the number of packets if none does
+fn first_seen(k: usize, esis: &Vec<u32>) -> Vec<usize>
+    ensures len { length result ≡ k }
+    ensures found {
+        (i : ℕ) → i < k → get_or result i 0 < length esis.now → get_or esis.now (get_or result i 0) 0 ≡ i
+    }
+    ensures seen {
+        (i m : ℕ) → i < k → m < length esis.now → get_or esis.now m 0 ≡ i → get_or result i 0 < length esis.now
+    }
+{
+    let n = esis.len();
+    let mut got: Vec<usize> = Vec::new();
+    got.extend_with_copies(n, k);
+    let mut m = 0;
+    while m < n {
+        let e = esis[m] as usize;
+        if e < k && got[e] == n {
+            got[e] = m;
+        }
+        m += 1;
+    }
+    got
+}
+
+/// The internal symbol ids of the decoder's LT rows: those of the padding, then those of the packets
+fn decoder_ids(prm: &Params, k: u32, esis: &Vec<u32>) -> Vec<u32>
+    requires kp { prm.now.k_prime ≡ specs.k_prime_of k }
+    requires fits { k ≤ prm.now.k_prime }
+    requires esis { (m : ℕ) → m < length esis.now → get_or esis.now m 0 < 16777216 }
+    ensures { specs.DecoderIds k esis.now result }
+{
+    let kp = prm.k_prime;
+    let mut out = Vec::new();
+    let mut x = k;
+    while x < kp {
+        out.push(x);
+        x += 1;
+    }
+    let mut m = 0;
+    while m < esis.len() {
+        let e = esis[m];
+        let isi = if e < k { e } else { e + (kp - k) };
+        out.push(isi);
+        m += 1;
+    }
+    out
+}
+
+/// D of the decoder: zero symbols for the constraint rows and the padding, then the packets' symbols
+fn decoder_d(prm: &Params, k: u32, t: usize, datas: &Vec<u8>) -> Vec<u8>
+    requires kp { prm.now.k_prime ≡ specs.k_prime_of k }
+    requires fits { k ≤ prm.now.k_prime }
+    requires small { t ≤ 65535 }
+    ensures len { length result ≡ (prm.now.s + prm.now.h + (prm.now.k_prime - k)) * t + length datas.now }
+    ensures parts { specs.DecoderD k t datas.now result }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_with_copies(0, (prm.s + prm.h + (prm.k_prime - k)) as usize * t);
+    out.extend_from_bytes(datas);
+    out
+}
+
+/// The decoder's intermediate symbols, if its system has full rank
+fn solved(prm: &Params, k: u32, t: usize, esis: &Vec<u32>, datas: &Vec<u8>) -> Option<Vec<u8>>
+    requires kp { prm.now.k_prime ≡ specs.k_prime_of k }
+    requires fits { k ≤ prm.now.k_prime }
+    requires small { t ≤ 65535 }
+    requires len { length datas.now ≡ length esis.now * t }
+    requires esis { (m : ℕ) → m < length esis.now → get_or esis.now m 0 < 16777216 }
+    ensures {
+        (cc : List ℕ) → result ≡ Some cc
+            → (ids : List ℕ) × (dd : List ℕ) × specs.DecoderIds k esis.now ids × specs.DecoderD k t datas.now dd
+                × specs.Answer (specs.decoder_a k ids) dd
+                    (specs.s_of (specs.k_prime_of k) + specs.h_of (specs.k_prime_of k) + length ids)
+                    (specs.l_of (specs.k_prime_of k)) t cc
+    }
+{
+    let ids = decoder_ids(prm, k, esis);
+    let a = matrix::system(prm, &ids);
+    let d = decoder_d(prm, k, t, datas);
+    let s = prm.s as usize;
+    let rows = s + prm.h as usize + ids.len();
+    solve::solve(a, d, rows, prm.l as usize, t, prm.w as usize, s, s + prm.h as usize)
+}
+
+/// Source symbol r: from packet g if there is one, otherwise made from the intermediate symbols cc
+fn source_symbol(prm: &Params, datas: &Vec<u8>, cc: &Vec<u8>, t: usize, n: usize, g: usize, r: u32) -> Vec<u8>
+    requires there { g < n → g * t + t ≤ length datas.now }
+    requires made { n ≤ g → length cc.now ≡ prm.now.l * t }
+    ensures len { length result ≡ t }
+    ensures each {
+        (b : ℕ) → b < t → get_or result b 0
+            ≡ cond (ltb g n) (get_or datas.now (g * t + b) 0) (specs.enc prm.now.k_prime cc.now t r b)
+    }
+{
+    if g < n {
+        let base = g * t;
+        let mut out = Vec::new();
+        let mut b = 0;
+        while b < t {
+            out.push(datas[base + b]);
+            b += 1;
+        }
+        out
+    } else {
+        symbol(prm, cc, t, r)
+    }
+}
+
+/// The source block of k symbols of t bytes, from packets with encoding symbol ids esis and symbols datas
+pub(crate) fn decode(k: u32, t: usize, esis: &Vec<u32>, datas: &Vec<u8>) -> Option<Vec<u8>>
+    requires k { k ≤ 56403 }
+    requires t { t ≤ 65535 }
+    requires len { length datas.now ≡ length esis.now * t }
+    requires esis { (m : ℕ) → m < length esis.now → get_or esis.now m 0 < 16777216 }
+    ensures {
+        (source c out : List ℕ) → specs.Intermediate k t source c → specs.Made k t c esis.now datas.now
+            → result ≡ Some out → out ≡ source
+    }
+    ensures complete {
+        ((i : ℕ) → i < k → (m : ℕ) × (m < length esis.now) × (get_or esis.now m 0 ≡ i))
+            → (out : List ℕ) × (result ≡ Some out)
+    }
+{
+    let prm = Params::new(k);
+    let ku = k as usize;
+    let n = esis.len();
+    let got = first_seen(ku, esis);
+    let mut missing = false;
+    let mut i = 0;
+    while i < ku {
+        if got[i] >= n {
+            missing = true;
+        }
+        i += 1;
+    }
+    let cc = if missing {
+        match solved(&prm, k, t, esis, datas) {
+            Some(c) => c,
+            None => return None,
+        }
+    } else {
+        Vec::new()
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let mut r = 0;
+    while r < ku {
+        let row = source_symbol(&prm, datas, &cc, t, n, got[r], r as u32);
+        out.extend_from_bytes(&row);
+        r += 1;
+    }
+    Some(out)
+}

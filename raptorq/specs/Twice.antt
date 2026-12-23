@@ -1,0 +1,8 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Doubling a byte in GF(2^8), modulo X^8 + X^4 + X^3 + X^2 + 1, which is also the field of QR codes.
+from RattleGenerated.Prelude use bit_xor, cond, ltb, ℕ, ◌%◌, ◌*◌
+
+abbrev pub twice : ℕ → ℕ
+twice x = cond (ltb x 128) (2 * x) (bit_xor (2 * x % 256) 29)

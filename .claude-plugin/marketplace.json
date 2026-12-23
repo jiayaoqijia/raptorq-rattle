@@ -1,0 +1,15 @@
+{
+  "name": "raptorq-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use raptorq-rattle, the RaptorQ fountain code of RFC 6330 in Rattle, with a proof that the decoder's answer from the encoder's packets is the source block.",
+  "plugins": [
+    {
+      "name": "raptorq-rattle",
+      "source": "./",
+      "description": "Use raptorq-rattle, the RaptorQ fountain code of RFC 6330 in Rattle, with a proof that the decoder's answer from the encoder's packets is the source block."
+    }
+  ]
+}

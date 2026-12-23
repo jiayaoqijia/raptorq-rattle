@@ -1,0 +1,43 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Field
+pub mod Tables
+pub mod Params
+pub mod Rows
+pub mod Solve
+pub mod Matrix
+pub mod Block
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.raptorq.crate.proofs.Rows use rows-add_row-in_bounds-value, rows-add_row-in_bounds-value-2,
+    rows-add_row-in_bounds-value-3, rows-add_row-loop-x-preserved, rows-products-loop-x-preserved,
+    rows-scale_row-in_bounds-value, rows-scale_row-in_bounds-value-3, rows-scale_row-loop-x-preserved,
+    rows-fma_row-in_bounds-value, rows-fma_row-in_bounds-value-2, rows-fma_row-in_bounds-value-4,
+    rows-fma_row-loop-x-preserved
+from Rattle.raptorq.crate.proofs.Solve use solve-apply-returns-clause-shape, solve-apply-returns-clause-same,
+    solve-finish-loop-j-preserved, solve-finish-loop-r-preserved, solve-finish-loop-k-preserved,
+    solve-finish-loop-col-preserved, solve-finish-returns-clause-found
+from Rattle.raptorq.crate.proofs.Matrix use matrix-zeros-loop-z-preserved, matrix-hdpc_row-loop-j-init,
+    matrix-hdpc_row-loop-j-preserved, matrix-lt_row-loop-n-init, matrix-lt_row-loop-n-preserved,
+    matrix-lt_row-returns-clause-each, matrix-system_row-loop-c-preserved, matrix-system_row-loop-j-preserved,
+    matrix-system-loop-j-preserved
+from Rattle.raptorq.crate.proofs.Block use block-encoder_d-returns, block-intermediate-encoder_d-d-requires-clause-fits,
+    block-intermediate-solve-requires-clause-shape, block-intermediate-returns, block-decoder_d-returns-clause-parts,
+    block-solved-solve-requires-clause-shape, block-decode-solved-requires-clause-fits, block-symbol-loop-n-init,
+    block-symbol-loop-b-preserved, block-symbol-loop-n-preserved, block-symbol-returns-clause-each,
+    block-first_seen-loop-m-preserved, block-decoder_ids-loop-x-preserved, block-decoder_ids-loop-m-preserved,
+    block-source_symbol-loop-b-preserved, block-decode-loop-r-preserved, block-decode-returns,
+    block-decode-returns-in-None-clause-complete
+from Rattle.raptorq.crate.proofs.Field use field-log-returns, field-power-returns
+from Rattle.raptorq.crate.proofs.Params use params-row_of-returns-then-k, params-row_of-returns,
+    params-row_of-loop-i-preserved, params-rand-returns, params-deg-returns, params-deg-loop-d-preserved, params-deg-cast-d,
+    params-impl-Params-new-in_bounds-value, params-impl-Params-new-overflow_add-l, params-impl-Params-new-overflow_add-l-2,
+    params-impl-Params-new-overflow_sub-result, params-impl-Params-new-overflow_sub-result-2,
+    params-impl-Params-new-invariant_of-result, params-impl-Params-new-returns, params-enc_indices-loop-n-preserved,
+    params-enc_indices-loop-m-init, params-enc_indices-loop-m-preserved, params-enc_indices-returns
+
+pub ruleset default_tactic = (auto, with_elements)

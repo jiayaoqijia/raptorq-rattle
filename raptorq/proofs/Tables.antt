@@ -1,0 +1,63 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tables ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, ℕ, refl, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length
+from Rattle.raptorq.specs.Tables use v0, v1, v2, v3, degrees, k_primes, js, ss, hs, ws, p1s
+use Rattle.raptorq.crate.contracts as ct
+
+-- An element that a read finds
+pub elem : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ Some v → (v ≡ get_or l i 0) × (i < length l)
+elem l i v e =
+    let cases : (i < length l) ⊎ (length l ≤ i) = omega in
+    elim cases [
+      inl lt ↦ (cc (e, get_elem?-eq-get_or l 0 {n = i} lt), lt)
+    | inr ge ↦ absurd (cc (e, get_elem?-eq-none l {n = i} ge))
+    ]
+
+pub same_v0 {𝓁} : ct.tables-V0-value {𝓁} ≡ v0
+unfolding v0
+same_v0 = refl
+
+pub same_v1 {𝓁} : ct.tables-V1-value {𝓁} ≡ v1
+unfolding v1
+same_v1 = refl
+
+pub same_v2 {𝓁} : ct.tables-V2-value {𝓁} ≡ v2
+unfolding v2
+same_v2 = refl
+
+pub same_v3 {𝓁} : ct.tables-V3-value {𝓁} ≡ v3
+unfolding v3
+same_v3 = refl
+
+pub same_degrees {𝓁} : ct.tables-DEGREES-value {𝓁} ≡ degrees
+unfolding degrees
+same_degrees = refl
+
+pub same_k {𝓁} : ct.tables-K_PRIME-value {𝓁} ≡ k_primes
+unfolding k_primes
+same_k = refl
+
+pub same_j {𝓁} : ct.tables-J-value {𝓁} ≡ js
+unfolding js
+same_j = refl
+
+pub same_s {𝓁} : ct.tables-S-value {𝓁} ≡ ss
+unfolding ss
+same_s = refl
+
+pub same_h {𝓁} : ct.tables-H-value {𝓁} ≡ hs
+unfolding hs
+same_h = refl
+
+pub same_w {𝓁} : ct.tables-W-value {𝓁} ≡ ws
+unfolding ws
+same_w = refl
+
+pub same_p1 {𝓁} : ct.tables-P1-value {𝓁} ≡ p1s
+unfolding p1s
+same_p1 = refl

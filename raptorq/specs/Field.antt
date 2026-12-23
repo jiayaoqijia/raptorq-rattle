@@ -1,0 +1,257 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- X represents the polynomial variable. The powers and logarithms
+-- below are checked against the reduction in StripeCode.twice.
+from RattleGenerated.Prelude use
+    Bool, List, bit_xor, cond, eqb, inl, inr, leb, ltb, refl, true, false, ℕ,
+    ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use suc, zero
+use native.Bits
+use native.Nat
+from Rattle.raptorq.specs.Twice use twice
+
+unfoldable pub powers : List ℕ
+powers = [
+    1, 2, 4, 8, 16, 32, 64, 128, 29, 58, 116, 232, 205, 135, 19, 38,
+    76, 152, 45, 90, 180, 117, 234, 201, 143, 3, 6, 12, 24, 48, 96, 192,
+    157, 39, 78, 156, 37, 74, 148, 53, 106, 212, 181, 119, 238, 193, 159, 35,
+    70, 140, 5, 10, 20, 40, 80, 160, 93, 186, 105, 210, 185, 111, 222, 161,
+    95, 190, 97, 194, 153, 47, 94, 188, 101, 202, 137, 15, 30, 60, 120, 240,
+    253, 231, 211, 187, 107, 214, 177, 127, 254, 225, 223, 163, 91, 182, 113, 226,
+    217, 175, 67, 134, 17, 34, 68, 136, 13, 26, 52, 104, 208, 189, 103, 206,
+    129, 31, 62, 124, 248, 237, 199, 147, 59, 118, 236, 197, 151, 51, 102, 204,
+    133, 23, 46, 92, 184, 109, 218, 169, 79, 158, 33, 66, 132, 21, 42, 84,
+    168, 77, 154, 41, 82, 164, 85, 170, 73, 146, 57, 114, 228, 213, 183, 115,
+    230, 209, 191, 99, 198, 145, 63, 126, 252, 229, 215, 179, 123, 246, 241, 255,
+    227, 219, 171, 75, 150, 49, 98, 196, 149, 55, 110, 220, 165, 87, 174, 65,
+    130, 25, 50, 100, 200, 141, 7, 14, 28, 56, 112, 224, 221, 167, 83, 166,
+    81, 162, 89, 178, 121, 242, 249, 239, 195, 155, 43, 86, 172, 69, 138, 9,
+    18, 36, 72, 144, 61, 122, 244, 245, 247, 243, 251, 235, 203, 139, 11, 22,
+    44, 88, 176, 125, 250, 233, 207, 131, 27, 54, 108, 216, 173, 71, 142
+]
+
+unfoldable pub logarithms : List ℕ
+logarithms = [
+    0, 0, 1, 25, 2, 50, 26, 198, 3, 223, 51, 238, 27, 104, 199, 75,
+    4, 100, 224, 14, 52, 141, 239, 129, 28, 193, 105, 248, 200, 8, 76, 113,
+    5, 138, 101, 47, 225, 36, 15, 33, 53, 147, 142, 218, 240, 18, 130, 69,
+    29, 181, 194, 125, 106, 39, 249, 185, 201, 154, 9, 120, 77, 228, 114, 166,
+    6, 191, 139, 98, 102, 221, 48, 253, 226, 152, 37, 179, 16, 145, 34, 136,
+    54, 208, 148, 206, 143, 150, 219, 189, 241, 210, 19, 92, 131, 56, 70, 64,
+    30, 66, 182, 163, 195, 72, 126, 110, 107, 58, 40, 84, 250, 133, 186, 61,
+    202, 94, 155, 159, 10, 21, 121, 43, 78, 212, 229, 172, 115, 243, 167, 87,
+    7, 112, 192, 247, 140, 128, 99, 13, 103, 74, 222, 237, 49, 197, 254, 24,
+    227, 165, 153, 119, 38, 184, 180, 124, 17, 68, 146, 217, 35, 32, 137, 46,
+    55, 63, 209, 91, 149, 188, 207, 205, 144, 135, 151, 178, 220, 252, 190, 97,
+    242, 86, 211, 171, 20, 42, 93, 158, 132, 60, 57, 83, 71, 109, 65, 162,
+    31, 45, 67, 216, 183, 123, 164, 118, 196, 23, 73, 236, 127, 12, 111, 246,
+    108, 161, 59, 82, 41, 157, 85, 170, 251, 96, 134, 177, 187, 204, 62, 90,
+    203, 89, 95, 176, 156, 169, 160, 81, 11, 245, 22, 235, 122, 117, 44, 215,
+    79, 174, 213, 233, 230, 231, 173, 232, 116, 214, 244, 234, 168, 80, 88, 175
+]
+
+unfoldable pub log : ℕ → ℕ
+log a = get_or logarithms a 0
+
+unfoldable pub power : ℕ → ℕ
+power n = get_or powers (n % 255) 0
+
+abbrev pub mul : ℕ → ℕ → ℕ
+mul a b = cond (eqb a 0 || eqb b 0) 0 (power (log a + log b))
+
+abbrev pub inv : ℕ → ℕ
+inv a = cond (eqb a 0) 0 (power (255 - log a))
+
+-- Turn a finite check into a proof for an arbitrary element of its domain.
+abbrev all_below : ℕ → (ℕ → Bool) → Bool
+all_below zero f = true
+all_below (suc n) f = f n && all_below n f
+
+at_index : (n : ℕ) (f : ℕ → Bool) (i : ℕ)
+    → i < n → all_below n f ≡ true → f i ≡ true
+at_index zero f i bound _ = absurd (omega bound)
+at_index (suc n) f i bound holds =
+    let cases : (i ≡ n) ⊎ (i < n) = omega bound in
+    elim cases [
+      inl last ↦ grind only (last, holds)
+    | inr earlier ↦ at_index n f i earlier (grind only holds)
+    ]
+
+abbrev cycle : ℕ → Bool
+cycle n = ltb 0 (power n) && ltb (power n) 256 &&
+    eqb (log (power n)) n && eqb (power (n + 1)) (twice (power n))
+
+cycle_ok : all_below 255 cycle ≡ true
+unfolding powers logarithms power log
+cycle_ok = refl
+
+abbrev covers : ℕ → Bool
+covers x = ltb (log x) 255 && (eqb x 0 || eqb (power (log x)) x)
+
+covers_ok : all_below 256 covers ≡ true
+unfolding powers logarithms power log
+covers_ok = refl
+
+pub power_log : (x : ℕ) → 0 < x → x < 256 → power (log x) ≡ x
+power_log x pos small = grind only (pos, at_index 256 covers x small covers_ok)
+
+pub log_small : (x : ℕ) → x < 256 → log x < 255
+log_small x small = grind only (at_index 256 covers x small covers_ok)
+
+pub power_zero : power 0 ≡ 1
+unfolding power powers
+power_zero = refl
+
+pub power_mod : (n : ℕ) → power (n % 255) ≡ power n
+unfolding power
+power_mod n = rw (native.Nat.mod-mod n 255) refl
+
+pub nonzero : (n : ℕ) → (0 < power n) × (power n < 256)
+nonzero n =
+    let checked = at_index 255 cycle (n % 255) (native.Nat.mod-lt n {m = 255} omega) cycle_ok in
+    grind only (power_mod n, checked)
+
+pub log_power : (n : ℕ) → log (power n) ≡ n % 255
+log_power n =
+    let checked = at_index 255 cycle (n % 255) (native.Nat.mod-lt n {m = 255} omega) cycle_ok in
+    grind only (power_mod n, checked)
+
+pub step : (n : ℕ) → power (n + 1) ≡ twice (power n)
+step n =
+    let checked = at_index 255 cycle (n % 255) (native.Nat.mod-lt n {m = 255} omega) cycle_ok in
+    let shift : power (n % 255 + 1) ≡ power (n + 1) =
+      sym (power_mod (n % 255 + 1)) ∙ ap power (native.Nat.mod-add-mod n 255 1) ∙ power_mod (n + 1) in
+    grind only (power_mod n, checked, shift)
+
+pub mul_small : (a b : ℕ) → mul a b < 256
+mul_small a b = grind only ((nonzero (log a + log b)).1)
+
+pub mul_pos : (a b : ℕ) → 0 < a → 0 < b → 0 < mul a b
+mul_pos a b ha hb = grind only ((nonzero (log a + log b)).0, ha, hb)
+
+pub mul_zero : (a : ℕ) → mul a 0 ≡ 0
+mul_zero a = grind
+
+pub mul_comm : (a b : ℕ) → mul a b ≡ mul b a
+mul_comm a b = grind (native.Nat.add_comm (log a) (log b))
+
+pub mul_one : (a : ℕ) → a < 256 → mul a 1 ≡ a
+mul_one a small =
+    let start : log 1 ≡ 0 = rw (sym power_zero, log_power 0) refl in
+    let shift : log a + log 1 ≡ log a = omega start in
+    let cases : (a ≡ 0) ⊎ (0 < a) = omega in
+    elim cases [
+      inl z ↦ grind only z
+    | inr nz ↦ grind only (nz, shift, power_log a nz small)
+    ]
+
+pub mul_power : (a b : ℕ) → mul (power a) (power b) ≡ power (a + b)
+mul_power a b =
+    let shift : power (log (power a) + log (power b)) ≡ power (a + b) =
+      rw (log_power a, log_power b, ← power_mod (a % 255 + b % 255),
+          ← native.Nat.add-mod a b 255) (power_mod (a + b)) in
+    grind only (shift, (nonzero a).0, (nonzero b).0)
+
+pub mul_inv : (a : ℕ) → 0 < a → a < 256 → mul a (inv a) ≡ 1
+mul_inv a pos small =
+    let inverse : inv a ≡ power (255 - log a) = grind only pos in
+    let cycle_end : log a + (255 - log a) ≡ 255 = omega (log_small a small) in
+    ap (λ x. mul x (inv a)) (sym (power_log a pos small))
+    ∙ ap (mul (power (log a))) inverse
+    ∙ mul_power (log a) (255 - log a)
+    ∙ ap power cycle_end
+    ∙ sym (power_mod 255)
+    ∙ power_zero
+
+-- Doubling consists of the low byte of a left shift and one reduction
+-- term selected by the high bit. Each part preserves XOR.
+abbrev carry : ℕ → ℕ
+carry a = cond (eqb (a / 128) 1) 29 0
+
+carry_linear : (a b : ℕ) → a < 256 → b < 256 →
+    carry (bit_xor a b) ≡ bit_xor (carry a) (carry b)
+carry_linear a b ha hb =
+    let bit : bit_xor a b / 128 ≡ bit_xor (a / 128) (b / 128) =
+        native.Bits.bit_xor-div-two-pow 7 a b in
+    let x : (a / 128 ≡ 0) ⊎ (a / 128 ≡ 1) = omega ha in
+    let y : (b / 128 ≡ 0) ⊎ (b / 128 ≡ 1) = omega hb in
+    elim x [
+      inl lo ↦ elim y [ inl low ↦ rw (bit, lo, low) refl | inr high ↦ rw (bit, lo, high) refl ]
+    | inr hi ↦ elim y [ inl low ↦ rw (bit, hi, low) refl | inr high ↦ rw (bit, hi, high) refl ]
+    ]
+
+twice_split : (a : ℕ) → a < 256 → twice a ≡ bit_xor (a * 2 % 256) (carry a)
+twice_split a small = grind (native.Bits.bit_xor-zero (a * 2 % 256))
+
+swap_inner : (a b c d : ℕ) →
+    bit_xor (bit_xor a b) (bit_xor c d) ≡ bit_xor (bit_xor a c) (bit_xor b d)
+swap_inner a b c d = rw (native.Bits.bit_xor_assoc a b (bit_xor c d),
+    native.Bits.bit_xor_left_comm b c d, ← native.Bits.bit_xor_assoc a c (bit_xor b d)) refl
+
+pub twice_linear : (a b : ℕ) → a < 256 → b < 256 →
+    twice (bit_xor a b) ≡ bit_xor (twice a) (twice b)
+twice_linear a b ha hb =
+    let shift : bit_xor a b * 2 % 256 ≡ bit_xor (a * 2 % 256) (b * 2 % 256) =
+      ap (λ x. x % 256) (native.Bits.bit_xor-mul-two-pow 1 a b)
+      ∙ native.Bits.bit_xor-mod-two-pow 8 (a * 2) (b * 2) in
+    rw (twice_split (bit_xor a b) (native.Bits.bit_xor-lt-two-pow 8 a b ha hb),
+        twice_split a ha, twice_split b hb, carry_linear a b ha hb, shift)
+      (swap_inner (a * 2 % 256) (b * 2 % 256) (carry a) (carry b))
+
+pub mul_step : (a n : ℕ) → a < 256 → mul a (power (n + 1)) ≡ twice (mul a (power n))
+mul_step a n ha =
+    let cases : (a ≡ 0) ⊎ (0 < a) = omega in
+    elim cases [
+      inl z ↦ rw z refl
+    | inr nz ↦ rw (← power_log a nz ha, mul_power (log a) (n + 1), mul_power (log a) n,
+          ← native.Nat.add_assoc (log a) n 1) (step (log a + n))
+    ]
+
+pub mul_distrib : (a b c : ℕ) → a < 256 → b < 256 → c < 256 →
+    mul (bit_xor a b) c ≡ bit_xor (mul a c) (mul b c)
+mul_distrib a b c ha hb hc =
+    let cases : (c ≡ 0) ⊎ (0 < c) = omega in
+    elim cases [
+      inl z ↦ rw (z, mul_zero (bit_xor a b), mul_zero a, mul_zero b) refl
+    | inr nz ↦ rw (← power_log c nz hc) (by_power (log c))
+    ]
+    where
+      by_power : (n : ℕ) →
+        mul (bit_xor a b) (power n) ≡ bit_xor (mul a (power n)) (mul b (power n))
+      by_power zero = rw (power_zero, mul_one a ha, mul_one b hb)
+        (mul_one (bit_xor a b) (native.Bits.bit_xor-lt-two-pow 8 a b ha hb))
+      by_power (suc n) =
+        let next : suc n ≡ n + 1 = omega in
+        rw (next, mul_step (bit_xor a b) n (native.Bits.bit_xor-lt-two-pow 8 a b ha hb),
+             mul_step a n ha, mul_step b n hb, by_power n)
+          (twice_linear (mul a (power n)) (mul b (power n))
+             (mul_small a (power n)) (mul_small b (power n)))
+
+pub mul_assoc : (a b c : ℕ) → a < 256 → b < 256 → c < 256 →
+    mul (mul a b) c ≡ mul a (mul b c)
+mul_assoc a b c ha hb hc =
+    let cases : (a ≡ 0) ⊎ (b ≡ 0) ⊎ (c ≡ 0) ⊎ ((0 < a) × (0 < b) × (0 < c)) = grind in
+    elim cases [
+      inl z ↦ rw z refl
+    | inr rest ↦ elim rest [
+        inl z ↦ rw (z, mul_zero a) refl
+      | inr last ↦ elim last [
+          inl z ↦ rw (z, mul_zero (mul a b), mul_zero b, mul_zero a) refl
+        | inr nz ↦ rw (← power_log a nz.0 ha, ← power_log b nz.1 hb, ← power_log c nz.2 hc,
+                        mul_power (log a) (log b), mul_power (log b) (log c),
+                        mul_power (log a + log b) (log c), mul_power (log a) (log b + log c),
+                        native.Nat.add_assoc (log a) (log b) (log c)) refl
+        ]
+      ]
+    ]
+
+pub inv_small : (a : ℕ) → inv a < 256
+inv_small a = grind only ((nonzero (255 - log a)).1)
+
+pub div_cancel : (a b : ℕ) → a < 256 → 0 < b → b < 256 →
+    mul (mul a b) (inv b) ≡ a
+div_cancel a b ha pos hb =
+    rw (mul_assoc a b (inv b) ha hb (inv_small b), mul_inv b pos hb) (mul_one a ha)

@@ -1,0 +1,444 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `block.rt`.
+from RattleGenerated.Prelude use ThisTarget
+mod Block ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, bit_xor, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ, ⊤, ◌%◌,
+    ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌, ◌^◌
+from native.List use
+    get_elem?, get_or, length, set, drop, replicate, length-set, get_or-set_same, get_or-set-ne, get_or-eq_default,
+    drop_of_length-le, get_elem?-eq-get_or, get_or-append, get_or-append_right, get_or-replicate, length-append,
+    length-replicate
+from native.Nat use add-mul
+from native.Bits use bit_xor-zero, zero-bit_xor, bit_xor_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from std.List use append_assoc
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.raptorq.crate.proofs.Tables use elem
+from Rattle.raptorq.crate.proofs.Solve use push_at, push_last, push_length
+from Rattle.raptorq.specs use Bytes, Shape, Answer, encoder_d, Intermediate, DecoderIds, DecoderD, decoder_a
+from Rattle.raptorq.specs.Rfc use system_entry, enc_indices, enc, sum_rows, matrix, range, isi_of, k_prime_of, s_of, h_of, l_of
+from Rattle.raptorq.specs.Params use k_le
+from Rattle.raptorq.specs.Matrix use matrix_length, below_row
+from Rattle.raptorq.specs.Decode use range_length
+from Rattle.raptorq.crate.needs use
+    block-encoder_d-returns-goal, block-intermediate-encoder_d-d-requires-clause-fits-goal,
+    block-intermediate-solve-requires-clause-shape-goal, block-intermediate-returns-goal,
+    block-decoder_d-returns-clause-parts-goal, block-solved-solve-requires-clause-shape-goal,
+    block-decode-solved-requires-clause-fits-goal, block-symbol-loop-n-init-goal, block-symbol-loop-b-preserved-goal,
+    block-symbol-loop-n-preserved-goal, block-symbol-returns-clause-each-goal, block-first_seen-loop-m-preserved-goal,
+    block-decoder_ids-loop-x-preserved-goal, block-decoder_ids-loop-m-preserved-goal,
+    block-source_symbol-loop-b-preserved-goal, block-decode-loop-r-preserved-goal, block-decode-returns-goal,
+    block-decode-returns-in-None-clause-complete-goal
+from native.Nat use mul-le-mul_right
+from Rattle.raptorq.specs.Decode use decoded
+
+-- A list whose present entries are bytes
+pub bytes_of : (v : List ℕ) → ((index x : ℕ) → get_elem? v index ≡ Some x → x < 2 ^ 8) → Bytes v
+bytes_of v h p =
+    let cases : (p < length v) ⊎ (length v ≤ p) = omega in
+    elim cases [
+      inl lt ↦ h p (get_or v p 0) (get_elem?-eq-get_or v 0 lt)
+    | inr ge ↦ rw (get_or-eq_default v 0 {n = p} ge) (omega)
+    ]
+
+-- Zeros, then a list
+pub zeros_then : (z : ℕ) (d : List ℕ)
+    → ((p : ℕ) → p < z → get_or (replicate z 0 ++ d) p 0 ≡ 0) × ((p : ℕ) → get_or (replicate z 0 ++ d) (z + p) 0 ≡ get_or d p 0)
+zeros_then z d =
+    (λ p hp. get_or-append (replicate z 0) d 0 p (rw (length-replicate {A = ℕ} z 0) hp) ∙ get_or-replicate 0 0 {i = p} z hp,
+     λ p.
+       let back : z + p - length (replicate z 0) ≡ p = omega (length-replicate {A = ℕ} z 0) in
+       get_or-append_right (replicate z 0) d 0 (z + p) (omega (length-replicate {A = ℕ} z 0)) ∙ ap (λ q. get_or d q 0) back)
+
+pub encoder_d_length : (k t : ℕ) (source : List ℕ) → length source ≡ k * t → k ≤ k_prime_of k
+    → length (encoder_d k t source) ≡ (s_of (k_prime_of k) + h_of (k_prime_of k) + k_prime_of k) * t
+encoder_d_length k t source hl kle =
+    let kp = k_prime_of k in
+    let sh = s_of kp + h_of kp in
+    let e1 : length (encoder_d k t source) ≡ sh * t + (k * t + (kp - k) * t) =
+        length-append (replicate (sh * t) 0) (source ++ replicate ((kp - k) * t) 0)
+          ∙ rw (length-append source (replicate ((kp - k) * t) 0), length-replicate {A = ℕ} (sh * t) 0,
+                length-replicate {A = ℕ} ((kp - k) * t) 0, hl) refl in
+    let e2 : (sh + kp) * t ≡ sh * t + kp * t = add-mul sh kp t in
+    let back : kp ≡ k + (kp - k) = omega kle in
+    let e3 : kp * t ≡ k * t + (kp - k) * t = ap (λ y. y * t) back ∙ add-mul k (kp - k) t in
+    omega (e1, e2, e3)
+
+pub block-encoder_d-returns {𝓁} : block-encoder_d-returns-goal {𝓁}
+block-encoder_d-returns known =
+    let v = known.ranges.prm-invariant.valid in
+    let kpq = known.requires.kp in
+    let src = known.args.source.now in
+    let shq : (known.args.prm.now.s + known.args.prm.now.h) * known.args.t
+        ≡ (s_of (k_prime_of known.args.k) + h_of (k_prime_of known.args.k)) * known.args.t = rw (v.1, v.2, kpq) refl in
+    let zq : (known.args.prm.now.k_prime - known.args.k) * known.args.t ≡ (k_prime_of known.args.k - known.args.k) * known.args.t =
+        rw kpq refl in
+    rw (known.extend_with_copies-2.ensures.value, known.extend_from_bytes.ensures.value, known.extend_with_copies.ensures.value,
+        known.new-out.ensures.value, known.deref.ensures.value, shq, zq, append_assoc) refl
+
+pub block-intermediate-encoder_d-d-requires-clause-fits {𝓁} : block-intermediate-encoder_d-d-requires-clause-fits-goal {𝓁}
+block-intermediate-encoder_d-d-requires-clause-fits known = rw known.new-prm.ensures.value (k_le known.args.k known.requires.k)
+
+pub block-decode-solved-requires-clause-fits {𝓁} : block-decode-solved-requires-clause-fits-goal {𝓁}
+block-decode-solved-requires-clause-fits known = rw known.new-prm.ensures.value (k_le known.args.k known.requires.k)
+
+pub block-intermediate-solve-requires-clause-shape {𝓁} : block-intermediate-solve-requires-clause-shape-goal {𝓁}
+block-intermediate-solve-requires-clause-shape known =
+    let prm = known.new-prm.result in
+    let v = known.new-prm.range-invariant.valid in
+    let k = known.args.k in
+    let kpq : prm.k_prime ≡ k_prime_of k = known.new-prm.ensures.value in
+    let kle : k ≤ k_prime_of k = k_le k known.requires.k in
+    let lisis : known.len.result ≡ prm.k_prime =
+        known.len.ensures.value ∙ ap length known.ids-isis.ensures.value ∙ range_length prm.k_prime in
+    let isis = known.ids-isis.result in
+    let rq : known.rows.result ≡ prm.s + prm.h + length isis = known.rows.is ∙ ap (λ y. prm.s + prm.h + y) known.len.ensures.value in
+    let la : length known.system-a.result ≡ known.rows.result * prm.l =
+        ap length known.system-a.ensures.value ∙ matrix_length (prm.s + prm.h + length isis) prm.l (system_entry prm.k_prime isis)
+          ∙ ap (λ y. y * prm.l) (sym rq) in
+    let le : length known.encoder_d-d.result ≡ known.rows.result * known.args.t =
+        ap length known.encoder_d-d.ensures.value ∙ encoder_d_length k known.args.t known.args.source.now known.requires.len kle
+          ∙ rw (known.rows.is, lisis, v.1, v.2, kpq) refl in
+    (la, le, bytes_of known.system-a.result known.system-a.range-facts.1,
+     bytes_of known.encoder_d-d.result known.encoder_d-d.range-facts.1)
+
+pub block-intermediate-returns {𝓁} : block-intermediate-returns-goal {𝓁}
+block-intermediate-returns known c hc =
+    let prm = known.new-prm.result in
+    let v = known.new-prm.range-invariant.valid in
+    let kpq : prm.k_prime ≡ k_prime_of known.args.k = known.new-prm.ensures.value in
+    let ans = known.solve.ensures.found c hc in
+    let lisis : known.len.result ≡ prm.k_prime =
+        known.len.ensures.value ∙ ap length known.ids-isis.ensures.value ∙ range_length prm.k_prime in
+    let k = known.args.k in
+    let t = known.args.t in
+    let kp = k_prime_of k in
+    let isis = known.ids-isis.result in
+    let ea = matrix (s_of kp + h_of kp + kp) (l_of kp) (system_entry kp (range kp)) in
+    let aq : known.system-a.result ≡ ea =
+        known.system-a.ensures.value ∙ rw (known.ids-isis.ensures.value, range_length prm.k_prime, v.1, v.2, v.5, kpq) refl in
+    let rq : known.rows.result ≡ s_of kp + h_of kp + kp =
+        known.rows.is ∙ rw (known.len.ensures.value, known.ids-isis.ensures.value, range_length prm.k_prime, v.1, v.2, kpq) refl in
+    let wq : prm.l ≡ l_of kp = v.5 ∙ ap l_of kpq in
+    let s1 = subst (λ a. Answer a known.encoder_d-d.result known.rows.result prm.l t c) aq ans in
+    let s2 = subst (λ e. Answer ea e known.rows.result prm.l t c) known.encoder_d-d.ensures.value s1 in
+    let s3 = subst (λ r. Answer ea (encoder_d k t known.args.source.now) r prm.l t c) rq s2 in
+    let s4 = subst (λ w. Answer ea (encoder_d k t known.args.source.now) (s_of kp + h_of kp + kp) w t c) wq s3 in
+    (known.requires.len, s4.0, s4.1, s4.2)
+
+pub block-decoder_d-returns-clause-parts {𝓁} : block-decoder_d-returns-clause-parts-goal {𝓁}
+block-decoder_d-returns-clause-parts known =
+    let v = known.ranges.prm-invariant.valid in
+    let kpq = known.requires.kp in
+    let k = known.args.k in
+    let t = known.args.t in
+    let z = (s_of (k_prime_of k) + h_of (k_prime_of k) + (k_prime_of k - k)) * t in
+    let zq : (known.args.prm.now.s + known.args.prm.now.h + (known.args.prm.now.k_prime - k)) * t ≡ z =
+        rw (v.1, v.2, kpq) refl in
+    let res : known.borrow-extend_from_bytes.new ≡ replicate z 0 ++ known.args.datas.now =
+        rw (known.extend_from_bytes.ensures.value, known.extend_with_copies.ensures.value, known.new-out.ensures.value,
+            known.deref.ensures.value, zq) refl in
+    subst (λ d. DecoderD k t known.args.datas.now d) (sym res) (zeros_then z known.args.datas.now)
+
+pub block-solved-solve-requires-clause-shape {𝓁} : block-solved-solve-requires-clause-shape-goal {𝓁}
+block-solved-solve-requires-clause-shape known =
+    let prm = known.args.prm.now in
+    let k = known.args.k in
+    let t = known.args.t in
+    let n = length known.args.esis.now in
+    let ids = known.decoder_ids-ids.result in
+    let di = known.decoder_ids-ids.ensures.value in
+    let v = known.ranges.prm-invariant.valid in
+    let rq0 : known.rows.result ≡ prm.s + prm.h + length ids =
+        known.rows.is ∙ ap (λ y. y + prm.h + known.len.result) known.s.is ∙ ap (λ y. prm.s + prm.h + y) known.len.ensures.value in
+    let la : length known.system-a.result ≡ known.rows.result * prm.l =
+        ap length known.system-a.ensures.value ∙ matrix_length (prm.s + prm.h + length ids) prm.l (system_entry prm.k_prime ids)
+          ∙ ap (λ y. y * prm.l) (sym rq0) in
+    let lids : length ids ≡ (prm.k_prime - k) + n = di.0 ∙ rw known.requires.kp refl in
+    let e1 : length known.decoder_d-d.result ≡ (prm.s + prm.h + (prm.k_prime - k)) * t + n * t =
+        known.decoder_d-d.ensures.len ∙ ap (λ y. (prm.s + prm.h + (prm.k_prime - k)) * t + y) known.requires.len in
+    let e2 : (prm.s + prm.h + (prm.k_prime - k) + n) * t ≡ (prm.s + prm.h + (prm.k_prime - k)) * t + n * t =
+        add-mul (prm.s + prm.h + (prm.k_prime - k)) n t in
+    let rq : known.rows.result ≡ prm.s + prm.h + (prm.k_prime - k) + n = omega (known.rows.is, known.s.is, known.len.ensures.value, lids) in
+    let le : length known.decoder_d-d.result ≡ known.rows.result * t = e1 ∙ sym e2 ∙ ap (λ y. y * t) (sym rq) in
+    (la, le, bytes_of known.system-a.result known.system-a.range-facts.1,
+     bytes_of known.decoder_d-d.result known.decoder_d-d.range-facts.1)
+
+pub block-symbol-loop-n-init {𝓁} : block-symbol-loop-n-init-goal {𝓁}
+block-symbol-loop-n-init known =
+    let t = known.args.t in
+    let oq : known.borrow-extend_with_copies.new ≡ replicate t 0 =
+        rw (known.extend_with_copies.ensures.value, known.new-out.ensures.value) refl in
+    (known.enc_indices-idx.ensures.value, known.l.is, omega, ap length oq ∙ length-replicate {A = ℕ} t 0,
+     λ y hy. rw (oq, get_or-replicate {A = ℕ} 0 0 {i = y} t hy, zero-bit_xor, known.enc_indices-idx.ensures.value) refl)
+
+pub block-symbol-loop-b-preserved {𝓁} : block-symbol-loop-b-preserved-goal {𝓁}
+block-symbol-loop-b-preserved known =
+    let inv = known.loop-b.invariant in
+    let out = known.loop-b.out in
+    let init = known.loop-n.out in
+    let b = known.loop-b.b in
+    let c = known.args.c.now in
+    let t = known.args.t in
+    let q = known.q.result in
+    let v = known.v.result in
+    let ob : known.element-value-2.value ≡ get_or out b 0 =
+        (elem _ b _ known.element-value-2.is).0 ∙ ap (λ l. get_or l b 0) known.deref-then-q-l.ensures.value in
+    let cb : known.element-value-3.value ≡ get_or c (known.base.result + b) 0 =
+        (elem _ (known.base.result + b) _ known.element-value-3.is).0 ∙ ap (λ l. get_or l (known.base.result + b) 0) known.deref-then-q-l-2.ensures.value in
+    let new_is : known.borrow-deref_mut.new ≡ set out b v =
+        sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l b v) known.deref_mut.ensures.before in
+    let at_b : get_or (set out b v) b 0 ≡ bit_xor (get_or init b 0) (get_or c (q * t + b) 0) =
+        get_or-set_same out b v 0 (omega (inv.6, known.loop-b-test.is)) ∙ known.v.is
+          ∙ rw (ob, cb, inv.10 b (omega), inv.4) refl in
+    rw (new_is, known.b.is)
+      (inv.0, inv.1, inv.2, inv.3, inv.4, omega (known.loop-b-test.is), length-set out b v ∙ inv.6, inv.7, inv.8,
+       λ y hy.
+         let cases : (b ≡ y) ⊎ (b ≢ y) = omega in
+         elim cases [
+           inl e ↦ subst (λ z. get_or (set out b v) z 0 ≡ bit_xor (get_or init z 0) (get_or c (q * t + z) 0)) e at_b
+         | inr ne ↦ get_or-set-ne out b y v 0 ne ∙ inv.9 y (omega (hy, ne))
+         ],
+       λ y hy. get_or-set-ne out b y v 0 (λ e. absurd (omega (e, hy))) ∙ inv.10 y (omega hy))
+
+pub block-symbol-loop-n-preserved {𝓁} : block-symbol-loop-n-preserved-goal {𝓁}
+block-symbol-loop-n-preserved known =
+    let inv = known.loop-n.invariant in
+    let idx = known.enc_indices-idx.result in
+    let out = known.loop-n.out in
+    let n = known.loop-n.n in
+    let c = known.args.c.now in
+    let t = known.args.t in
+    let q = known.q.result in
+    let found : get_elem? idx n ≡ Some q =
+        rw (known.q.is) (ap (λ l. get_elem? l n) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let split_drop : drop n idx ≡ q ∷ drop (n + 1) idx = drop_next idx n found in
+    let rest = drop (n + 1) idx in
+    let old : (y : ℕ) → y < t → enc known.args.prm.now.k_prime c t known.args.x y
+        ≡ bit_xor (get_or out y 0) (bit_xor (get_or c (q * t + y) 0) (sum_rows c t rest y)) =
+        λ y hy. inv.4 y hy ∙ ap (λ m. bit_xor (get_or out y 0) (sum_rows c t m y)) split_drop in
+    let more : n + 1 ≤ length idx = omega (known.loop-n-test.is, known.len.ensures.value) in
+    elim known.if-q-l.branch [
+      inl way ↦
+        let binv = way.loop-b.invariant in
+        rw (way.out-is, known.n.is)
+          (inv.0, inv.1, more, binv.6,
+           λ y hy.
+             old y hy ∙ sym (bit_xor_assoc (get_or out y 0) (get_or c (q * t + y) 0) (sum_rows c t rest y))
+               ∙ ap (λ a. bit_xor a (sum_rows c t rest y)) (sym (binv.9 y (omega (hy, way.loop-b-test.is)))))
+    | inr way ↦
+        let far : known.args.prm.now.l * t ≤ q * t = mul-le-mul_right t (omega (way.if-q-l.is, known.l.is)) in
+        rw (way.out-is, known.n.is)
+          (inv.0, inv.1, more, inv.3,
+           λ y hy.
+             let zero_c : get_or c (q * t + y) 0 ≡ 0 = get_or-eq_default c 0 {n = q * t + y} (omega (far, known.requires)) in
+             old y hy ∙ rw (zero_c, zero-bit_xor) refl)
+    ]
+
+pub block-symbol-returns-clause-each {𝓁} : block-symbol-returns-clause-each-goal {𝓁}
+block-symbol-returns-clause-each known b hb =
+    let inv = known.loop-n.invariant in
+    let idx = known.enc_indices-idx.result in
+    let dq : drop known.loop-n.n idx ≡ [] = drop_of_length-le idx {i = known.loop-n.n} (omega (known.loop-n-test.is, known.len.ensures.value)) in
+    sym (inv.4 b hb ∙ ap (λ m. bit_xor (get_or known.loop-n.out b 0) (sum_rows known.args.c.now known.args.t m b)) dq
+      ∙ bit_xor-zero (get_or known.loop-n.out b 0))
+
+pub block-first_seen-loop-m-preserved {𝓁} : block-first_seen-loop-m-preserved-goal {𝓁}
+block-first_seen-loop-m-preserved known =
+    let inv = known.loop-m.invariant in
+    let got = known.loop-m.got in
+    let m = known.loop-m.m in
+    let esis = known.args.esis.now in
+    let e = known.e.result in
+    let em : get_or esis m 0 ≡ e =
+        sym ((elem _ m _ known.element-value.is).0 ∙ ap (λ l. get_or l m 0) known.deref.ensures.value) ∙ sym known.e.is in
+    let weaken : (i : ℕ) → (get_or got i 0 ≡ known.len-n.result) ⊎ ((get_or got i 0 < m) × (get_or esis (get_or got i 0) 0 ≡ i))
+        → (get_or got i 0 ≡ known.len-n.result) ⊎ ((get_or got i 0 < m + 1) × (get_or esis (get_or got i 0) 0 ≡ i)) =
+        λ i h. elim h [ inl a ↦ inl a | inr bb ↦ inr (omega bb.0, bb.1) ] in
+    elim known.after-if-e-k.branch [
+      inl way ↦
+        let new_is : known.after-if-e-k.got ≡ set got e m =
+            way.got-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ l. set l e m) way.deref_mut.ensures.before in
+        rw (new_is, known.m.is)
+          (inv.0, omega (inv.0, known.loop-m-test.is, inv.1), length-set got e m ∙ inv.2,
+           λ i hi.
+             let cases : (e ≡ i) ⊎ (e ≢ i) = omega in
+             elim cases [
+               inl eq ↦
+                 let at : get_or (set got e m) i 0 ≡ m =
+                     subst (λ z. get_or (set got e m) z 0 ≡ m) eq (get_or-set_same got e m 0 (omega (inv.2, way.if-e-k.is))) in
+                 inr (rw at (omega), rw at (em ∙ eq))
+             | inr ne ↦ rw (get_or-set-ne got e i m 0 ne) (weaken i (inv.3 i hi))
+             ],
+           λ i y hi hy hey.
+             let ge_n : get_or got e 0 ≡ known.len-n.result =
+                 sym ((elem _ e _ way.element-value-2.is).0 ∙ ap (λ l. get_or l e 0) way.deref-then-e-k.ensures.value)
+                   ∙ way.if-deref-n.is in
+             let cases : (y < m) ⊎ (y ≡ m) = omega hy in
+             elim cases [
+               inl lt ↦
+                 let old = inv.4 i y hi lt hey in
+                 let ne : e ≢ i = λ eq. absurd (omega (old, ap (λ z. get_or got z 0) eq, ge_n, known.loop-m-test.is)) in
+                 rw (get_or-set-ne got e i m 0 ne) (omega old)
+             | inr eq ↦
+                 let ei : e ≡ i = sym em ∙ ap (λ z. get_or esis z 0) (sym eq) ∙ hey in
+                 let at : get_or (set got e m) i 0 ≡ m =
+                     subst (λ z. get_or (set got e m) z 0 ≡ m) ei (get_or-set_same got e m 0 (omega (inv.2, way.if-e-k.is))) in
+                 rw at (omega)
+             ])
+    | inr way ↦
+        rw (way.got-is, known.m.is)
+          (inv.0, omega (inv.0, known.loop-m-test.is, inv.1), inv.2, λ i hi. weaken i (inv.3 i hi),
+           λ i y hi hy hey.
+             let cases : (y < m) ⊎ (y ≡ m) = omega hy in
+             elim cases [
+               inl lt ↦ omega (inv.4 i y hi lt hey)
+             | inr eq ↦
+                 let ei : e ≡ i = sym em ∙ ap (λ z. get_or esis z 0) (sym eq) ∙ hey in
+                 elim way.not-then-e-k.branch [
+                   inl w2 ↦ absurd (omega (w2.if-e-k.is, ei, hi))
+                 | inr w2 ↦
+                     let gv : w2.element-value-2.value ≡ get_or got e 0 =
+                         (elem _ e _ w2.element-value-2.is).0 ∙ ap (λ l. get_or l e 0) w2.deref-then-e-k.ensures.value in
+                     let gi : get_or got i 0 ≡ w2.element-value-2.value = ap (λ z. get_or got z 0) (sym ei) ∙ sym gv in
+                     elim (inv.3 i hi) [
+                       inl isn ↦ absurd (w2.if-deref-n.is (sym gi ∙ isn))
+                     | inr small ↦ omega small.0
+                     ]
+                 ]
+             ])
+    ]
+
+pub block-decoder_ids-loop-x-preserved {𝓁} : block-decoder_ids-loop-x-preserved-goal {𝓁}
+block-decoder_ids-loop-x-preserved known =
+    let inv = known.loop-x.invariant in
+    let out = known.loop-x.out in
+    let x = known.loop-x.x in
+    let k = known.args.k in
+    rw (known.push.ensures.value, known.x.is)
+      (inv.0, omega inv.1, omega (inv.0, known.loop-x-test.is), push_length out x ∙ omega (inv.1, inv.3),
+       λ y hy.
+         let cases : (y < x - k) ⊎ (y ≡ x - k) = omega (hy, inv.1) in
+         elim cases [
+           inl lt ↦ push_at out x y (omega (lt, inv.3)) ∙ inv.4 y lt
+         | inr eq ↦ push_last out x y (omega (eq, inv.3)) ∙ omega (eq, inv.1)
+         ])
+
+pub block-decoder_ids-loop-m-preserved {𝓁} : block-decoder_ids-loop-m-preserved-goal {𝓁}
+block-decoder_ids-loop-m-preserved known =
+    let inv = known.loop-m.invariant in
+    let out = known.loop-m.out in
+    let m = known.loop-m.m in
+    let k = known.args.k in
+    let kp = known.args.prm.now.k_prime in
+    let esis = known.args.esis.now in
+    let ev = known.element-value.value in
+    let em : ev ≡ get_or esis m 0 = (elem _ m _ known.element-value.is).0 ∙ ap (λ l. get_or l m 0) known.deref-e.ensures.value in
+    let kpq : kp ≡ k_prime_of k = known.requires.kp in
+    let isi_is : known.if-e-k.isi ≡ isi_of k (get_or esis m 0) =
+        elim known.if-e-k.branch [
+          inl way ↦
+            let lt : ltb (get_or esis m 0) k ≡ true = grind (way.if-e-k.is, em) in
+            way.isi-is ∙ em ∙ sym (rw lt refl)
+        | inr way ↦
+            let ge : ltb (get_or esis m 0) k ≡ false = grind (way.if-e-k.is, em) in
+            way.isi-is ∙ way.isi.is ∙ rw (em, kpq, ge) refl
+        ] in
+    let isi = known.if-e-k.isi in
+    rw (known.push-2.ensures.value, known.m.is)
+      (inv.0, omega (inv.1, known.loop-m-test.is, known.len.ensures.value), push_length out isi ∙ omega inv.2,
+       λ y hy. push_at out isi y (omega (hy, inv.2)) ∙ inv.3 y hy,
+       λ y hy.
+         let cases : (y < m) ⊎ (y ≡ m) = omega hy in
+         elim cases [
+           inl lt ↦ push_at out isi (kp - k + y) (omega (lt, inv.2)) ∙ inv.4 y lt
+         | inr eq ↦ push_last out isi (kp - k + y) (omega (eq, inv.2)) ∙ isi_is ∙ ap (λ z. isi_of k (get_or esis z 0)) (sym eq)
+         ])
+
+pub block-source_symbol-loop-b-preserved {𝓁} : block-source_symbol-loop-b-preserved-goal {𝓁}
+block-source_symbol-loop-b-preserved known =
+    let inv = known.loop-b.invariant in
+    let out = known.loop-b.out in
+    let b = known.loop-b.b in
+    let datas = known.args.datas.now in
+    let base = known.base.result in
+    let ev = known.element-value.value in
+    let eq : ev ≡ get_or datas (base + b) 0 =
+        (elem _ (base + b) _ known.element-value.is).0 ∙ ap (λ l. get_or l (base + b) 0) known.deref.ensures.value in
+    rw (known.push.ensures.value, known.b.is)
+      (inv.0, omega (known.loop-b-test.is), push_length out ev ∙ ap (λ z. z + 1) inv.2,
+       λ y hy.
+         let cases : (y < b) ⊎ (y ≡ b) = omega hy in
+         elim cases [
+           inl lt ↦ push_at out ev y (omega (lt, inv.2)) ∙ inv.3 y lt
+         | inr e ↦ push_last out ev y (omega (e, inv.2)) ∙ eq ∙ ap (λ z. get_or datas (base + z) 0) (sym e)
+         ])
+
+pub block-decode-loop-r-preserved {𝓁} : block-decode-loop-r-preserved-goal {𝓁}
+block-decode-loop-r-preserved known =
+    let inv = known.loop-r.invariant in
+    let out = known.loop-r.out in
+    let r = known.loop-r.r in
+    let t = known.args.t in
+    let got = known.first_seen-got.result in
+    let row = known.source_symbol-row.result in
+    let rl = known.source_symbol-row.ensures.len in
+    let g_is : known.element-value.value ≡ get_or got r 0 =
+        (elem _ r _ known.element-value.is).0 ∙ ap (λ l. get_or l r 0) known.deref-2.ensures.value in
+    let new_is : known.borrow-extend_from_bytes.new ≡ out ++ row =
+        known.extend_from_bytes.ensures.value ∙ ap (λ l. out ++ l) known.deref-3.ensures.value in
+    let lr : (r + 1) * t ≡ r * t + 1 * t = add-mul r 1 t in
+    rw (new_is, known.r.is)
+      (omega (known.loop-r-test.is), length-append out row ∙ omega (inv.1, rl, lr),
+       λ y b hy hb.
+         let cases : (y < r) ⊎ (y ≡ r) = omega hy in
+         elim cases [
+           inl lt ↦ get_or-append out row 0 (y * t + b) (omega (below_row y r t lt, hb, inv.1)) ∙ inv.2 y b lt hb
+         | inr e ↦
+             let yt : y * t ≡ r * t = ap (λ z. z * t) e in
+             let back : y * t + b - length out ≡ b = omega (yt, inv.1) in
+             get_or-append_right out row 0 (y * t + b) (omega (yt, inv.1)) ∙ ap (λ q. get_or row q 0) back
+               ∙ known.source_symbol-row.ensures.each b hb
+               ∙ rw (g_is, e) refl
+         ])
+
+pub block-decode-returns {𝓁} : block-decode-returns-goal {𝓁}
+block-decode-returns known source c out im made hs =
+    let inv = known.loop-r.invariant in
+    let k = known.args.k in
+    let t = known.args.t in
+    let esis = known.args.esis.now in
+    let got = known.first_seen-got.result in
+    let oe : known.loop-r.out ≡ out = cc (hs) in
+    let rk : known.loop-r.r ≡ k = omega (inv.0, known.loop-r-test.is, known.ku.is) in
+    let kpq : known.new-prm.result.k_prime ≡ k_prime_of k = known.new-prm.ensures.value in
+    let nq : known.len-n.result ≡ length esis = known.len-n.ensures.value in
+    let gotok : (i : ℕ) → i < k → get_or got i 0 < length esis → get_or esis (get_or got i 0) 0 ≡ i =
+        λ i hi. known.first_seen-got.ensures.found i (omega (hi, known.ku.is)) in
+    let kp = k_prime_of k in
+    let which : ((i : ℕ) → i < k → get_or got i 0 < length esis)
+        ⊎ ((ids : List ℕ) × (dd : List ℕ) × DecoderIds k esis ids × DecoderD k t known.args.datas.now dd
+            × Answer (decoder_a k ids) dd (s_of kp + h_of kp + length ids) (l_of kp) t known.if-missing.cc) =
+        elim known.if-missing.branch [
+          inl way ↦ inr (rw way.cc-is (way.solved.ensures.value way.in-Some.field-0 way.in-Some.is))
+        | inr way ↦
+            inl (λ i hi. omega (known.loop-i.invariant.1 way.if-missing.is i (omega (hi, known.ku.is, known.loop-i-test.is)), nq))
+        ] in
+    decoded k t source c esis known.args.datas.now got known.if-missing.cc out (k_le k known.requires.k) im made gotok which
+      (sym (ap length oe) ∙ inv.1 ∙ ap (λ y. y * t) rk)
+      (λ i b hi hb. ap (λ l. get_or l (i * t + b) 0) (sym oe) ∙ inv.2 i b (omega (hi, rk)) hb ∙ rw (nq, kpq) refl)
+
+pub block-decode-returns-in-None-clause-complete {𝓁} : block-decode-returns-in-None-clause-complete-goal {𝓁}
+block-decode-returns-in-None-clause-complete known all =
+    let inv = known.loop-i.invariant in
+    let gap = inv.2 known.if-missing.is in
+    let y = gap.0 in
+    let hy : y < known.args.k = omega (gap.1, inv.0, known.ku.is) in
+    let has = all y hy in
+    let got_small = known.first_seen-got.ensures.seen y has.0 (omega (hy, known.ku.is)) has.1 has.2 in
+    absurd (omega (gap.2, got_small, known.len-n.ensures.value))

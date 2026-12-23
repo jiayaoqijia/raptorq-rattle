@@ -1,0 +1,357 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Why decoding gives the source block back. The true intermediate symbols C solve the decoder's system too, since its
+-- constraint rows are the encoder's and its other rows are LT rows whose symbols the encoder made from C. The solver's
+-- answer agrees with every solution, so with C, and so does every symbol made from it.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_xor, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌
+from native.List use
+    get_or, length, replicate, length-append, length-replicate, get_or-append, get_or-append_right, get_or-replicate,
+    get_or-eq_default, ext_get_or
+from native.Nat use mul-le-mul_right, div-add-mod, add-mul
+from native.Bits use bit_xor-zero, zero-bit_xor, bit_xor-lt-two-pow
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.raptorq.specs.Field use mul, mul_comm, mul_zero, mul_one, mul_distrib
+from Rattle.raptorq.specs.Algebra use Bytes, dot, Solves, xor4, xor_small, dot_same
+from Rattle.raptorq.specs.Rfc use
+    parity, sum_rows, enc, enc_indices, lt_entry, system_entry, matrix, range, isi_of, k_prime_of, s_of, h_of, l_of,
+    ind
+from Rattle.raptorq.specs.Matrix use matrix_at, below_row
+from Rattle.raptorq.specs.Block use encoder_d, Intermediate, Made
+from Rattle.raptorq.specs.Solve use Answer
+
+-- A row of A times C, with the row's entries given by g
+abbrev pub dotg : (ℕ → ℕ) → List ℕ → ℕ → ℕ → ℕ → ℕ
+dotg g c t k zero = 0
+dotg g c t k (suc n) = bit_xor (dotg g c t k n) (mul (g n) (get_or c (n * t + k) 0))
+
+pub dot_dotg : (a c : List ℕ) (w i t k : ℕ) (g : ℕ → ℕ) (n : ℕ) → ((j : ℕ) → j < n → get_or a (i * w + j) 0 ≡ g j)
+    → dot a w i c t k n ≡ dotg g c t k n
+dot_dotg a c w i t k g zero h = refl
+dot_dotg a c w i t k g (suc n) h = rw (dot_dotg a c w i t k g n (λ j lt. h j (omega lt)), h n (omega)) refl
+
+pub dotg_zero : (c : List ℕ) (t k n : ℕ) → dotg (λ j. 0) c t k n ≡ 0
+dotg_zero c t k zero = refl
+dotg_zero c t k (suc n) =
+    rw (dotg_zero c t k n, mul_comm 0 (get_or c (n * t + k) 0), mul_zero (get_or c (n * t + k) 0)) refl
+
+pub dotg_xor : (f g : ℕ → ℕ) (c : List ℕ) (t k n : ℕ) → ((j : ℕ) → f j < 256) → ((j : ℕ) → g j < 256) → Bytes c
+    → dotg (λ j. bit_xor (f j) (g j)) c t k n ≡ bit_xor (dotg f c t k n) (dotg g c t k n)
+dotg_xor f g c t k zero hf hg hc = refl
+dotg_xor f g c t k (suc n) hf hg hc =
+    let x = get_or c (n * t + k) 0 in
+    rw (dotg_xor f g c t k n hf hg hc, mul_distrib (f n) (g n) x (hf n) (hg n) (hc (n * t + k)),
+        xor4 (dotg f c t k n) (dotg g c t k n) (mul (f n) x) (mul (g n) x)) refl
+
+pub dotg_ind : (q : ℕ) (c : List ℕ) (t k n : ℕ) → Bytes c
+    → dotg (λ j. ind (eqb q j)) c t k n ≡ cond (ltb q n) (get_or c (q * t + k) 0) 0
+dotg_ind q c t k zero hc = let f : ltb q 0 ≡ false = grind in rw f refl
+dotg_ind q c t k (suc n) hc =
+    let rest = dotg_ind q c t k n hc in
+    let x = get_or c (n * t + k) 0 in
+    let cq = get_or c (q * t + k) 0 in
+    let cases : (q < n) ⊎ (q ≡ n) ⊎ (n < q) = omega in
+    elim cases [
+      inl lt ↦
+        let e1 : ltb q n ≡ true = grind (lt) in
+        let e2 : ltb q (suc n) ≡ true = grind (lt) in
+        let e3 : eqb q n ≡ false = grind (lt) in
+        rw (rest, e1, e2, e3, mul_comm 0 x, mul_zero x, bit_xor-zero cq) refl
+    | inr (inl is) ↦
+        let e1 : ltb q n ≡ false = grind (is) in
+        let e2 : ltb q (suc n) ≡ true = grind (is) in
+        let e3 : eqb q n ≡ true = grind (is) in
+        let same : x ≡ cq = ap (λ y. get_or c (y * t + k) 0) (sym is) in
+        rw (rest, e1, e2, e3, mul_comm 1 x, mul_one x (hc (n * t + k)), zero-bit_xor x, same) refl
+    | inr (inr gt) ↦
+        let e1 : ltb q n ≡ false = grind (gt) in
+        let e2 : ltb q (suc n) ≡ false = grind (gt) in
+        let e3 : eqb q n ≡ false = grind (gt) in
+        rw (rest, e1, e2, e3, mul_comm 0 x, mul_zero x) refl
+    ]
+
+pub parity_small : (j : ℕ) (xs : List ℕ) → parity j xs < 256
+parity_small j [] = omega
+parity_small j (x ∷ xs) = xor_small (ind (eqb x j)) (parity j xs) (grind) (parity_small j xs)
+
+-- The sum of the rows of C at the indices below n
+abbrev pub sum_below : List ℕ → ℕ → List ℕ → ℕ → ℕ → ℕ
+sum_below c t [] k n = 0
+sum_below c t (q ∷ qs) k n = bit_xor (cond (ltb q n) (get_or c (q * t + k) 0) 0) (sum_below c t qs k n)
+
+pub dotg_parity : (c : List ℕ) (t k n : ℕ) (xs : List ℕ) → Bytes c
+    → dotg (λ j. parity j xs) c t k n ≡ sum_below c t xs k n
+dotg_parity c t k n [] hc = dotg_zero c t k n
+dotg_parity c t k n (q ∷ qs) hc =
+    dotg_xor (λ j. ind (eqb q j)) (λ j. parity j qs) c t k n (λ j. grind) (λ j. parity_small j qs) hc
+      ∙ rw (dotg_ind q c t k n hc, dotg_parity c t k n qs hc) refl
+
+pub below_all : (c : List ℕ) (t k l : ℕ) (xs : List ℕ) → length c ≡ l * t → k < t
+    → sum_below c t xs k l ≡ sum_rows c t xs k
+below_all c t k l [] len hk = refl
+below_all c t k l (q ∷ qs) len hk =
+    let rest = below_all c t k l qs len hk in
+    let cases : (q < l) ⊎ (l ≤ q) = omega in
+    elim cases [
+      inl lt ↦ let e : ltb q l ≡ true = grind (lt) in rw (e, rest) refl
+    | inr ge ↦
+        let e : ltb q l ≡ false = grind (ge) in
+        let beyond : get_or c (q * t + k) 0 ≡ 0 =
+            get_or-eq_default c 0 {n = q * t + k} (omega (len, mul-le-mul_right t ge)) in
+        rw (e, rest, beyond) refl
+    ]
+
+-- A row of A that is the LT row of the indices xs, times C, is the sum of the rows of C at xs
+pub lt_dot : (a c : List ℕ) (l i t k : ℕ) (xs : List ℕ) → ((j : ℕ) → j < l → get_or a (i * l + j) 0 ≡ parity j xs)
+    → Bytes c → length c ≡ l * t → k < t → dot a l i c t k l ≡ sum_rows c t xs k
+lt_dot a c l i t k xs h hc len hk =
+    dot_dotg a c l i t k (λ j. parity j xs) l h ∙ dotg_parity c t k l xs hc ∙ below_all c t k l xs len hk
+
+-- Entries of the system's matrix
+pub lt_row_entry : (kp : ℕ) (xs : List ℕ) (i j : ℕ)
+    → system_entry kp xs (s_of kp + h_of kp + i) j ≡ lt_entry kp (get_or xs i 0) j
+lt_row_entry kp xs i j =
+    let e1 : ltb (s_of kp + h_of kp + i) (s_of kp) ≡ false = grind in
+    let e2 : ltb (s_of kp + h_of kp + i) (s_of kp + h_of kp) ≡ false = grind in
+    let e3 : s_of kp + h_of kp + i - s_of kp - h_of kp ≡ i = omega in
+    rw (e1, e2, e3) refl
+
+pub constraint_entry : (kp : ℕ) (xs ys : List ℕ) (i j : ℕ) → i < s_of kp + h_of kp
+    → system_entry kp xs i j ≡ system_entry kp ys i j
+constraint_entry kp xs ys i j lt =
+    let e2 : ltb i (s_of kp + h_of kp) ≡ true = grind (lt) in
+    let cases : (i < s_of kp) ⊎ (s_of kp ≤ i) = omega in
+    elim cases [
+      inl b ↦ let e1 : ltb i (s_of kp) ≡ true = grind (b) in rw e1 refl
+    | inr ge ↦ let e1 : ltb i (s_of kp) ≡ false = grind (ge) in rw (e1, e2) refl
+    ]
+
+pub range_length : (n : ℕ) → length (range n) ≡ n
+range_length zero = refl
+range_length (suc n) = length-append (range n) [ n ] ∙ omega (range_length n)
+
+pub range_at : (n i : ℕ) → i < n → get_or (range n) i 0 ≡ i
+range_at zero i lt = absurd (omega lt)
+range_at (suc n) i lt =
+    let cases : (i < n) ⊎ (i ≡ n) = omega lt in
+    elim cases [
+      inl b ↦ get_or-append (range n) [ n ] 0 i (omega (b, range_length n)) ∙ range_at n i b
+    | inr is ↦
+        let z : i - length (range n) ≡ 0 = omega (is, range_length n) in
+        get_or-append_right (range n) [ n ] 0 i (omega (is, range_length n)) ∙ ap (λ q. get_or [ n ] q 0) z
+          ∙ sym is
+    ]
+
+-- Row S + H + x of the encoder's system says what symbol x is
+pub row_enc : (k t : ℕ) (source c : List ℕ) (x b : ℕ) → Intermediate k t source c → x < k_prime_of k → b < t
+    → enc (k_prime_of k) c t x b
+        ≡ get_or (encoder_d k t source) ((s_of (k_prime_of k) + h_of (k_prime_of k) + x) * t + b) 0
+row_enc k t source c x b im hx hb =
+    let kp = k_prime_of k in
+    let l = l_of kp in
+    let rows = s_of kp + h_of kp + kp in
+    let r = s_of kp + h_of kp + x in
+    let entries : (j : ℕ) → j < l
+        → get_or (matrix rows l (system_entry kp (range kp))) (r * l + j) 0 ≡ parity j (enc_indices kp x) =
+        λ j hj. matrix_at rows l (system_entry kp (range kp)) r j (omega hx) hj ∙ lt_row_entry kp (range kp) x j
+          ∙ ap (λ y. lt_entry kp y j) (range_at kp x hx) in
+    sym (lt_dot (matrix rows l (system_entry kp (range kp))) c l r t b (enc_indices kp x) entries im.2 im.1 hb)
+      ∙ im.3 r b (omega hx) hb
+
+-- The parts of the encoder's D
+pub d_front : (k t : ℕ) (source : List ℕ) (p : ℕ) → p < (s_of (k_prime_of k) + h_of (k_prime_of k)) * t
+    → get_or (encoder_d k t source) p 0 ≡ 0
+d_front k t source p lt =
+    let kp = k_prime_of k in
+    let n = (s_of kp + h_of kp) * t in
+    let unf : encoder_d k t source ≡ replicate n 0 ++ (source ++ replicate ((kp - k) * t) 0) = refl in
+    ap (λ d. get_or d p 0) unf
+      ∙ get_or-append (replicate n 0) (source ++ replicate ((kp - k) * t) 0) 0 p (rw (length-replicate {A = ℕ} n 0) lt)
+      ∙ get_or-replicate 0 0 {i = p} n lt
+
+pub d_rest : (k t : ℕ) (source : List ℕ) (p : ℕ)
+    → get_or (encoder_d k t source) ((s_of (k_prime_of k) + h_of (k_prime_of k)) * t + p) 0
+        ≡ get_or (source ++ replicate ((k_prime_of k - k) * t) 0) p 0
+d_rest k t source p =
+    let kp = k_prime_of k in
+    let n = (s_of kp + h_of kp) * t in
+    let z : n + p - length (replicate n 0) ≡ p = omega (length-replicate {A = ℕ} n 0) in
+    let unf : encoder_d k t source ≡ replicate n 0 ++ (source ++ replicate ((kp - k) * t) 0) = refl in
+    ap (λ d. get_or d (n + p) 0) unf ∙ get_or-append_right (replicate n 0) (source ++ replicate ((kp - k) * t) 0) 0 (n + p) (omega (length-replicate {A = ℕ} n 0))
+      ∙ ap (λ q. get_or (source ++ replicate ((kp - k) * t) 0) q 0) z
+
+pub d_source : (k t : ℕ) (source : List ℕ) (x b : ℕ) → length source ≡ k * t → x < k → b < t
+    → get_or (encoder_d k t source) ((s_of (k_prime_of k) + h_of (k_prime_of k) + x) * t + b) 0
+        ≡ get_or source (x * t + b) 0
+d_source k t source x b len hx hb =
+    let kp = k_prime_of k in
+    let at : (s_of kp + h_of kp + x) * t + b ≡ (s_of kp + h_of kp) * t + (x * t + b) = omega in
+    let inside : x * t + b < length source = omega (len, below_row x k t hx, hb) in
+    ap (λ q. get_or (encoder_d k t source) q 0) at ∙ d_rest k t source (x * t + b)
+      ∙ get_or-append source (replicate ((kp - k) * t) 0) 0 (x * t + b) inside
+
+pub d_pad : (k t : ℕ) (source : List ℕ) (x b : ℕ) → length source ≡ k * t → k ≤ x → x < k_prime_of k → b < t
+    → get_or (encoder_d k t source) ((s_of (k_prime_of k) + h_of (k_prime_of k) + x) * t + b) 0 ≡ 0
+d_pad k t source x b len lo hi hb =
+    let kp = k_prime_of k in
+    let at : (s_of kp + h_of kp + x) * t + b ≡ (s_of kp + h_of kp) * t + (x * t + b) = omega in
+    let past : length source ≤ x * t + b = omega (len, mul-le-mul_right t lo) in
+    let q = x * t + b - length source in
+    let inside : q < (kp - k) * t =
+        let m : (x - k) * t + b < (kp - k) * t = omega (below_row (x - k) (kp - k) t (omega (lo, hi)), hb) in
+        let back : x ≡ (x - k) + k = omega lo in
+        let dx : x * t ≡ (x - k) * t + k * t = ap (λ y. y * t) back ∙ add-mul (x - k) k t in
+        omega (m, len, past, dx) in
+    ap (λ p. get_or (encoder_d k t source) p 0) at ∙ d_rest k t source (x * t + b)
+      ∙ get_or-append_right source (replicate ((kp - k) * t) 0) 0 (x * t + b) past
+      ∙ get_or-replicate 0 0 {i = q} ((kp - k) * t) inside
+
+-- What the decoder's system is: its internal symbol ids, then its D, for z = K' - K
+abbrev pub DecoderIds : ℕ → List ℕ → List ℕ → Type 0
+DecoderIds k esis ids =
+    (length ids ≡ (k_prime_of k - k) + length esis)
+      × ((m : ℕ) → m < k_prime_of k - k → get_or ids m 0 ≡ k + m)
+      × ((m : ℕ) → m < length esis → get_or ids (k_prime_of k - k + m) 0 ≡ isi_of k (get_or esis m 0))
+
+abbrev pub DecoderD : ℕ → ℕ → List ℕ → List ℕ → Type 0
+DecoderD k t datas dd =
+    let z = (s_of (k_prime_of k) + h_of (k_prime_of k) + (k_prime_of k - k)) * t in
+    ((p : ℕ) → p < z → get_or dd p 0 ≡ 0) × ((p : ℕ) → get_or dd (z + p) 0 ≡ get_or datas p 0)
+
+-- The rows of A from row r on, in the matrix of the decoder with ids
+abbrev pub decoder_a : ℕ → List ℕ → List ℕ
+decoder_a k ids =
+    let kp = k_prime_of k in
+    matrix (s_of kp + h_of kp + length ids) (l_of kp) (system_entry kp ids)
+
+pub decoder_solves : (k t : ℕ) (source c esis datas ids dd : List ℕ) → k ≤ k_prime_of k
+    → Intermediate k t source c → Made k t c esis datas → DecoderIds k esis ids → DecoderD k t datas dd
+    → Solves (decoder_a k ids) dd c (s_of (k_prime_of k) + h_of (k_prime_of k) + length ids) (l_of (k_prime_of k)) t
+decoder_solves k t source c esis datas ids dd kle im made di dd_is i b hi hb =
+    let kp = k_prime_of k in
+    let sh = s_of kp + h_of kp in
+    let l = l_of kp in
+    let z = kp - k in
+    let a = decoder_a k ids in
+    let rows = sh + length ids in
+    let ea = matrix (sh + kp) l (system_entry kp (range kp)) in
+    let cases : (i < sh) ⊎ ((sh ≤ i) × (i < sh + z)) ⊎ (sh + z ≤ i) = omega in
+    elim cases [
+      inl front ↦
+        let same : (x : ℕ) → x < l → get_or a (i * l + x) 0 ≡ get_or ea (i * l + x) 0 =
+            λ x hx. matrix_at rows l (system_entry kp ids) i x hi hx ∙ constraint_entry kp ids (range kp) i x front
+              ∙ sym (matrix_at (sh + kp) l (system_entry kp (range kp)) i x (omega front) hx) in
+        let small : i * t + b < sh * t = omega (below_row i sh t front, hb) in
+        dot_same a ea c l i t b l same ∙ im.3 i b (omega front) hb ∙ d_front k t source (i * t + b) small
+          ∙ sym (dd_is.0 (i * t + b) (omega (small, mul-le-mul_right {m = sh} {n = sh + z} t (omega))))
+    | inr (inl mid) ↦
+        let m = i - sh in
+        let im_ : i ≡ sh + m = omega mid.0 in
+        let entries : (j : ℕ) → j < l → get_or a (i * l + j) 0 ≡ parity j (enc_indices kp (k + m)) =
+            λ j hj. matrix_at rows l (system_entry kp ids) i j hi hj ∙ ap (λ y. system_entry kp ids y j) im_ ∙ lt_row_entry kp ids m j
+              ∙ ap (λ y. lt_entry kp y j) (di.1 m (omega mid.1)) in
+        let low : i * t + b < (sh + z) * t = omega (below_row i (sh + z) t mid.1, hb) in
+        lt_dot a c l i t b (enc_indices kp (k + m)) entries im.2 im.1 hb
+          ∙ row_enc k t source c (k + m) b im (omega mid.1) hb
+          ∙ d_pad k t source (k + m) b im.0 (omega) (omega mid.1) hb
+          ∙ sym (dd_is.0 (i * t + b) low)
+    | inr (inr back) ↦
+        let m = i - sh - z in
+        let im_ : i ≡ sh + (z + m) = omega back in
+        let hm : m < length esis = omega (hi, di.0, back) in
+        let entries : (j : ℕ) → j < l → get_or a (i * l + j) 0 ≡ parity j (enc_indices kp (isi_of k (get_or esis m 0))) =
+            λ j hj. matrix_at rows l (system_entry kp ids) i j hi hj ∙ ap (λ y. system_entry kp ids y j) im_ ∙ lt_row_entry kp ids (z + m) j
+              ∙ ap (λ y. lt_entry kp y j) (di.2 m hm) in
+        let im2 : i ≡ (sh + z) + m = omega back in
+        let it : i * t ≡ (sh + z) * t + m * t = ap (λ y. y * t) im2 ∙ add-mul (sh + z) m t in
+        let at : i * t + b ≡ (sh + z) * t + (m * t + b) = omega (it) in
+        lt_dot a c l i t b (enc_indices kp (isi_of k (get_or esis m 0))) entries im.2 im.1 hb ∙ sym (made.1 m b hm hb)
+          ∙ sym (ap (λ p. get_or dd p 0) at ∙ dd_is.1 (m * t + b))
+    ]
+
+-- Two lists of L rows of t bytes that agree on them give the same encoding symbols
+pub sum_rows_agree : (c1 c2 : List ℕ) (t b : ℕ) (xs : List ℕ)
+    → ((q : ℕ) → get_or c1 (q * t + b) 0 ≡ get_or c2 (q * t + b) 0) → sum_rows c1 t xs b ≡ sum_rows c2 t xs b
+sum_rows_agree c1 c2 t b [] h = refl
+sum_rows_agree c1 c2 t b (q ∷ qs) h = rw (h q, sum_rows_agree c1 c2 t b qs h) refl
+
+pub agree_everywhere : (c1 c2 : List ℕ) (l t b : ℕ) → length c1 ≡ l * t → length c2 ≡ l * t → b < t
+    → ((j : ℕ) → j < l → get_or c1 (j * t + b) 0 ≡ get_or c2 (j * t + b) 0)
+    → (q : ℕ) → get_or c1 (q * t + b) 0 ≡ get_or c2 (q * t + b) 0
+agree_everywhere c1 c2 l t b l1 l2 hb h q =
+    let cases : (q < l) ⊎ (l ≤ q) = omega in
+    elim cases [
+      inl lt ↦ h q lt
+    | inr ge ↦
+        let far : l * t ≤ q * t + b = omega (mul-le-mul_right t ge) in
+        get_or-eq_default c1 0 {n = q * t + b} (omega (l1, far)) ∙ sym (get_or-eq_default c2 0 {n = q * t + b} (omega (l2, far)))
+    ]
+
+-- The central theorem: from packets that the encoder of the source block made, the decoder's answer is the block. got
+-- says, for each source symbol, which packet carried it, if one did; if one did not, the solver gave an answer cc.
+pub decoded : (k t : ℕ) (source c esis datas got cc out : List ℕ) → k ≤ k_prime_of k
+    → Intermediate k t source c → Made k t c esis datas
+    → ((i : ℕ) → i < k → get_or got i 0 < length esis → get_or esis (get_or got i 0) 0 ≡ i)
+    → ((i : ℕ) → i < k → get_or got i 0 < length esis)
+        ⊎ ((ids : List ℕ) × (dd : List ℕ) × DecoderIds k esis ids × DecoderD k t datas dd
+            × Answer (decoder_a k ids) dd (s_of (k_prime_of k) + h_of (k_prime_of k) + length ids) (l_of (k_prime_of k)) t cc)
+    → length out ≡ k * t
+    → ((i b : ℕ) → i < k → b < t → get_or out (i * t + b) 0
+        ≡ cond (ltb (get_or got i 0) (length esis)) (get_or datas (get_or got i 0 * t + b) 0)
+            (enc (k_prime_of k) cc t i b))
+    → out ≡ source
+decoded k t source c esis datas got cc out kle im made gotok which lenout outis =
+    let kp = k_prime_of k in
+    let n = length esis in
+    let l = l_of kp in
+    let each : (i b : ℕ) → i < k → b < t → get_or out (i * t + b) 0 ≡ get_or source (i * t + b) 0 =
+        λ i b hi hb.
+          let g = get_or got i 0 in
+          let tail : enc kp c t i b ≡ get_or source (i * t + b) 0 =
+              row_enc k t source c i b im (omega (hi, kle)) hb ∙ d_source k t source i b im.0 hi hb in
+          let cases : (g < n) ⊎ (n ≤ g) = omega in
+          elim cases [
+            inl lt ↦
+              let e : ltb g n ≡ true = grind (lt) in
+              let lt_k : ltb i k ≡ true = grind (hi) in
+              let isi : isi_of k (get_or esis g 0) ≡ i = rw (gotok i hi lt, lt_k) refl in
+              let pick : cond (ltb g n) (get_or datas (g * t + b) 0) (enc kp cc t i b) ≡ get_or datas (g * t + b) 0 =
+                  rw e refl in
+              outis i b hi hb ∙ pick ∙ made.1 g b lt hb ∙ ap (λ x. enc kp c t x b) isi ∙ tail
+          | inr ge ↦
+              let e : ltb g n ≡ false = grind (ge) in
+              let same : (j : ℕ) → j < l → get_or cc (j * t + b) 0 ≡ get_or c (j * t + b) 0 =
+                  elim which [
+                    inl all ↦ absurd (omega (all i hi, ge))
+                  | inr got_ans ↦
+                      let ids = got_ans.0 in
+                      let dd = got_ans.1 in
+                      let ans = got_ans.4 in
+                      let sol = decoder_solves k t source c esis datas ids dd kle im made got_ans.2 got_ans.3 in
+                      λ j hj. sym (ans.3 c im.2 sol j b hj hb)
+                  ] in
+              let ccl : length cc ≡ l * t =
+                  elim which [ inl all ↦ absurd (omega (all i hi, ge)) | inr got_ans ↦ got_ans.4.0 ] in
+              let pick : cond (ltb g n) (get_or datas (g * t + b) 0) (enc kp cc t i b) ≡ enc kp cc t i b = rw e refl in
+              outis i b hi hb ∙ pick
+                ∙ sum_rows_agree cc c t b (enc_indices kp i) (agree_everywhere cc c l t b ccl im.1 hb same) ∙ tail
+          ] in
+    ext_get_or 0 out source (lenout ∙ sym im.0)
+      (λ p hp.
+        let tcases : (t ≡ 0) ⊎ (0 < t) = omega in
+        elim tcases [
+          inl tz ↦ absurd (omega (hp, lenout, ap (λ y. k * y) tz))
+        | inr tpos ↦
+            let i = p / t in
+            let b = p % t in
+            let whole : t * i + b ≡ p = div-add-mod p t in
+            let hb : b < t = grind (tpos) in
+            let hi : i < k =
+                let cs : (i < k) ⊎ (k ≤ i) = omega in
+                elim cs [ inl y ↦ y | inr big ↦ absurd (omega (mul-le-mul_right t big, whole, hp, lenout)) ] in
+            let at : i * t + b ≡ p = omega (whole) in
+            subst (λ q. get_or out q 0 ≡ get_or source q 0) at (each i b hi hb)
+        ])

@@ -1,0 +1,27 @@
+// Copyright 2026 The raptorq-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! RaptorQ, the fountain code of RFC 6330, with the names and the results of the Rust crate `raptorq` 2.0.2, by
+//! Christopher Berner and its contributors, under the Apache-2.0 license. Its text is in `licenses/raptorq`. The
+//! arithmetic of GF(256) comes from reed-solomon-erasure-rattle, with its proofs.
+
+#![targets("x86_64-linux")]
+
+pub mod base;
+mod block;
+pub mod decoder;
+pub mod encoder;
+#[doc(hidden)]
+pub mod testing;
+mod field;
+mod matrix;
+mod params;
+mod planner;
+mod rows;
+mod solve;
+mod tables;
+
+
+pub use crate::base::{partition, EncodingPacket, ObjectTransmissionInformation, PayloadId};
+pub use crate::decoder::{Decoder, SourceBlockDecoder};
+pub use crate::encoder::{calculate_block_offsets, Encoder, SourceBlockEncoder};

@@ -1,0 +1,25 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod Twice
+pub mod Field
+unfoldable pub from Twice use twice
+unfoldable pub from Field use power, log, mul, inv
+pub mod Tables
+pub mod Algebra
+pub mod Rfc
+pub mod Params
+pub mod Solve
+pub mod Matrix
+pub mod Block
+pub mod Decode
+pub mod Base
+pub from Rfc use find_first, row_of, k_prime_of, j_of, s_of, h_of, w_of, p1_of, l_of, p_of, b_of, rand, deg, tuple,
+    skip, lt_walk, pi_walk, enc_indices, sum_rows, enc, isi_of, ind, ldpc_entry, mt, hdpc_sum, hdpc_entry, parity,
+    lt_entry, system_entry, tabulate, matrix, range
+pub from Params use Facts, Valid
+pub from Algebra use Bytes, dot, Solves, update, add_row, scale_row, fma_row, Unit, Equiv, Shape
+pub from Solve use Zero, Class, Answer, PlaceOk, RowDone, Copied
+pub from Block use encoder_d, Intermediate, Made
+pub from Decode use DecoderIds, DecoderD, decoder_a
+pub from Base use div_ceil, payload_bytes, payload_esi, oti_bytes, oti_length, partition

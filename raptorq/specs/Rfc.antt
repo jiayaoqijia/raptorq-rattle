@@ -1,0 +1,189 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The generators and relations of RFC 6330, section 5.3, and the parameters of section 5.6. Each definition names
+-- the section that it follows. A block has k source symbols; kp is K', the extended size, which the table of section
+-- 5.6 gives with J, S, H and W. The matrix of the system is given entry by entry (`system_entry`), with the rows of
+-- section 5.3.3.3 in its order: S LDPC rows, H HDPC rows, and one LT row for each internal symbol id.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_xor, cond, eqb, false, inl, inr, leb, ltb, min, not, refl, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌
+from native.List use get_or, length, replicate
+from Rattle.raptorq.specs.Tables use v0, v1, v2, v3, degrees, k_primes, js, ss, hs, ws, p1s
+from Rattle.raptorq.specs.Field use power, mul
+
+-- The index of the first entry of a list that passes a test, or its length if none does
+abbrev pub find_first : (ℕ → Bool) → List ℕ → ℕ
+find_first p [] = 0
+find_first p (x ∷ xs) = cond (p x) 0 (suc (find_first p xs))
+
+-- Section 5.6: the row of the table for a block of k source symbols, the first with K' ≥ k
+abbrev pub row_of : ℕ → ℕ
+row_of k = find_first (λ x. leb k x) k_primes
+
+abbrev pub k_prime_of : ℕ → ℕ
+k_prime_of k = get_or k_primes (row_of k) 0
+
+abbrev pub j_of : ℕ → ℕ
+j_of k = get_or js (row_of k) 0
+
+abbrev pub s_of : ℕ → ℕ
+s_of k = get_or ss (row_of k) 0
+
+abbrev pub h_of : ℕ → ℕ
+h_of k = get_or hs (row_of k) 0
+
+abbrev pub w_of : ℕ → ℕ
+w_of k = get_or ws (row_of k) 0
+
+-- Section 5.3.3.3: P1 is the smallest prime at least P
+abbrev pub p1_of : ℕ → ℕ
+p1_of k = get_or p1s (row_of k) 0
+
+-- Section 5.3.3.3: L = K' + S + H intermediate symbols, of which W are LT symbols, P are PI symbols, and B are
+-- LT symbols that are not LDPC symbols
+abbrev pub l_of : ℕ → ℕ
+l_of k = k_prime_of k + s_of k + h_of k
+
+abbrev pub p_of : ℕ → ℕ
+p_of k = l_of k - w_of k
+
+abbrev pub b_of : ℕ → ℕ
+b_of k = w_of k - s_of k
+
+-- Section 5.3.5.1
+abbrev pub rand : ℕ → ℕ → ℕ → ℕ
+rand y i m =
+    bit_xor (bit_xor (bit_xor (get_or v0 ((y + i) % 256) 0) (get_or v1 ((y / 256 + i) % 256) 0))
+        (get_or v2 ((y / 65536 + i) % 256) 0)) (get_or v3 ((y / 16777216 + i) % 256) 0) % m
+
+-- Section 5.3.5.2: the smallest d with v < f[d], at most W - 2
+abbrev pub deg : ℕ → ℕ → ℕ
+deg v w = min (find_first (λ x. ltb v x) degrees) (w - 2)
+
+-- Section 5.3.5.4: Tuple[K', X] is (d, a, b, d1, a1, b1)
+abbrev pub tuple : ℕ → ℕ → ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+tuple kp x =
+    let j = j_of kp in
+    let w = w_of kp in
+    let p1 = p1_of kp in
+    let a0 = 53591 + j * 997 in
+    let a = cond (eqb (a0 % 2) 0) (a0 + 1) a0 in
+    let b = 10267 * (j + 1) in
+    let y = (b + x * a) % 4294967296 in
+    let d = deg (rand y 0 1048576) w in
+    (d, 1 + rand y 1 (w - 1), rand y 2 w, cond (ltb d 4) (2 + rand x 3 2) 2, 1 + rand x 4 (p1 - 1), rand x 5 p1)
+
+-- Section 5.3.5.3: "while (b1 >= P) do b1 = (b1+a1) % P1", here with P1 turns at most
+abbrev pub skip : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+skip zero b1 a1 p p1 = b1
+skip (suc n) b1 a1 p p1 = cond (ltb b1 p) b1 (skip n ((b1 + a1) % p1) a1 p p1)
+
+-- The LT indices after b: n more steps of a modulo W
+abbrev pub lt_walk : ℕ → ℕ → ℕ → ℕ → List ℕ
+lt_walk zero b a w = []
+lt_walk (suc n) b a w = (b + a) % w ∷ lt_walk n ((b + a) % w) a w
+
+-- The PI indices after b1: n more steps
+abbrev pub pi_walk : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+pi_walk zero b1 a1 p p1 w = []
+pi_walk (suc n) b1 a1 p p1 w =
+    let next = skip p1 ((b1 + a1) % p1) a1 p p1 in (w + next) ∷ pi_walk n next a1 p p1 w
+
+-- Section 5.3.5.3: the intermediate symbols that Enc[K', C, Tuple[K', X]] adds up
+abbrev pub enc_indices : ℕ → ℕ → List ℕ
+enc_indices kp x =
+    let tp = tuple kp x in
+    let w = w_of kp in
+    let p = p_of kp in
+    let p1 = p1_of kp in
+    let first = skip p1 tp.5 tp.4 p p1 in
+    (tp.2 ∷ lt_walk (tp.0 - 1) tp.2 tp.1 w) ++ ((w + first) ∷ pi_walk (tp.3 - 1) first tp.4 p p1 w)
+
+-- Byte k of the sum of the rows idx of C, whose rows have t bytes
+abbrev pub sum_rows : List ℕ → ℕ → List ℕ → ℕ → ℕ
+sum_rows c t [] k = 0
+sum_rows c t (i ∷ is) k = bit_xor (get_or c (i * t + k) 0) (sum_rows c t is k)
+
+-- Section 5.3.5.3: byte k of the encoding symbol of internal symbol id x, from the intermediate symbols C
+abbrev pub enc : ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ
+enc kp c t x k = sum_rows c t (enc_indices kp x) k
+
+-- Section 5.3.1: the internal symbol id of encoding symbol id esi, in a block of k source symbols
+abbrev pub isi_of : ℕ → ℕ → ℕ
+isi_of k esi = cond (ltb esi k) esi (esi + (k_prime_of k - k))
+
+-- The matrix of the system, entry by entry
+
+abbrev pub ind : Bool → ℕ
+ind b = cond b 1 0
+
+-- Section 5.3.3.3: row r of G_LDPC,1, I_S and G_LDPC,2, at column j
+abbrev pub ldpc_entry : ℕ → ℕ → ℕ → ℕ
+ldpc_entry kp r j =
+    let s = s_of kp in
+    let bb = b_of kp in
+    let w = w_of kp in
+    let p = p_of kp in
+    cond (ltb j bb)
+        (let a = 1 + j / s in
+         let b0 = j % s in
+         let b1 = (b0 + a) % s in
+         let b2 = (b1 + a) % s in
+         ind ((eqb r b0 || eqb r b1) || eqb r b2))
+        (cond (ltb j w) (ind (eqb (j - bb) r))
+            (cond (ltb j (w + p)) (ind (eqb (j - w) (r % p) || eqb (j - w) ((r + 1) % p))) 0))
+
+-- Section 5.3.3.3: entry (r, j) of MT, a matrix of H rows and K' + S columns. The RFC sets a 1 in the two rows Rand[j+1,
+-- 6, H] and (Rand[j+1, 6, H] + Rand[j+1, 7, H-1] + 1) % H; the second adds 1 to 1 + Rand[j+1, 7, H-1], which is from 1
+-- to H - 1, so the two rows differ, and a sum is the same as setting both, as the crate does.
+abbrev pub mt : ℕ → ℕ → ℕ → ℕ
+mt kp r j =
+    let h = h_of kp in
+    let r6 = rand (j + 1) 6 h in
+    let r7 = rand (j + 1) 7 (h - 1) in
+    cond (eqb (j + 1) (kp + s_of kp)) (power r) (bit_xor (ind (eqb r r6)) (ind (eqb r ((r6 + r7 + 1) % h))))
+
+-- The sum of MT[r][j'] * alpha ^^ (j' - j) over the n columns j' from j, which is entry (r, j) of MT * GAMMA when n
+-- reaches the last column
+abbrev pub hdpc_sum : ℕ → ℕ → ℕ → ℕ → ℕ
+hdpc_sum kp r j zero = 0
+hdpc_sum kp r j (suc n) = bit_xor (hdpc_sum kp r j n) (mul (mt kp r (j + n)) (power n))
+
+-- Section 5.3.3.3: row r of G_HDPC = MT * GAMMA, then I_H
+abbrev pub hdpc_entry : ℕ → ℕ → ℕ → ℕ
+hdpc_entry kp r j =
+    let ks = kp + s_of kp in
+    cond (ltb j ks) (hdpc_sum kp r j (ks - j)) (ind (eqb (j - ks) r))
+
+-- 1 where j appears an odd number of times in a list
+abbrev pub parity : ℕ → List ℕ → ℕ
+parity j [] = 0
+parity j (x ∷ xs) = bit_xor (ind (eqb x j)) (parity j xs)
+
+-- Section 5.3.3.3: the row of G_ENC for internal symbol id x
+abbrev pub lt_entry : ℕ → ℕ → ℕ → ℕ
+lt_entry kp x j = parity j (enc_indices kp x)
+
+-- Entry (i, j) of the matrix of the system with the LT rows of the internal symbol ids xs
+abbrev pub system_entry : ℕ → List ℕ → ℕ → ℕ → ℕ
+system_entry kp xs i j =
+    let s = s_of kp in
+    let h = h_of kp in
+    cond (ltb i s) (ldpc_entry kp i j)
+        (cond (ltb i (s + h)) (hdpc_entry kp (i - s) j) (lt_entry kp (get_or xs (i - s - h) 0) j))
+
+-- A list of n entries, f 0 first
+abbrev pub tabulate : ℕ → (ℕ → ℕ) → List ℕ
+tabulate zero f = []
+tabulate (suc n) f = tabulate n f ++ (f n ∷ [])
+
+-- A matrix of rows rows and width w, row by row
+abbrev pub matrix : ℕ → ℕ → (ℕ → ℕ → ℕ) → List ℕ
+matrix rows w f = tabulate (rows * w) (λ p. f (p / w) (p % w))
+
+-- 0, 1, ..., n - 1
+abbrev pub range : ℕ → List ℕ
+range zero = []
+range (suc n) = range n ++ (n ∷ [])

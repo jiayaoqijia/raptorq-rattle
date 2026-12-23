@@ -1,0 +1,36 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One source block of K symbols of T bytes. The encoder's intermediate symbols C solve the system of section 5.3.3.4:
+-- S + H constraint rows with zero symbols, then the LT rows of the internal symbol ids 0 to K' - 1, whose symbols are
+-- the K source symbols and K' - K zero symbols of padding. An encoding symbol is made from C by `enc`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_xor, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌
+from native.List use get_or, length, replicate
+from Rattle.raptorq.specs.Algebra use Bytes, Solves
+from Rattle.raptorq.specs.Rfc use k_prime_of, s_of, h_of, l_of, matrix, system_entry, range, enc, isi_of
+
+-- D of the encoder's system
+abbrev pub encoder_d : ℕ → ℕ → List ℕ → List ℕ
+encoder_d k t source =
+    let kp = k_prime_of k in
+    replicate ((s_of kp + h_of kp) * t) 0 ++ (source ++ replicate ((kp - k) * t) 0)
+
+-- C is the intermediate symbols of the source block: L symbols of T bytes that solve the encoder's system
+abbrev pub Intermediate : ℕ → ℕ → List ℕ → List ℕ → Type 0
+Intermediate k t source c =
+    let kp = k_prime_of k in
+    let l = l_of kp in
+    (length source ≡ k * t) × (length c ≡ l * t) × Bytes c
+      × Solves (matrix (s_of kp + h_of kp + kp) l (system_entry kp (range kp))) (encoder_d k t source) c
+          (s_of kp + h_of kp + kp) l t
+
+-- The packets with encoding symbol ids esis, and their symbols one after another in datas, are those that the encoder
+-- of C makes
+abbrev pub Made : ℕ → ℕ → List ℕ → List ℕ → List ℕ → Type 0
+Made k t c esis datas =
+    (length datas ≡ length esis * t)
+      × ((m b : ℕ) → m < length esis → b < t
+          → get_or datas (m * t + b) 0 ≡ enc (k_prime_of k) c t (isi_of k (get_or esis m 0)) b)

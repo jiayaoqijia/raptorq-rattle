@@ -1,0 +1,283 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `solve.rt`.
+from RattleGenerated.Prelude use ThisTarget
+mod Solve ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, bit_xor, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ, ⊤, ◌%◌,
+    ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌
+from native.List use
+    get_elem?, get_or, length, set, length-append, length-set, get_or-append, get_or-append_right, get_or-set_same,
+    get_or-set-ne
+from native.Nat use mul-le-mul_right
+from Rattle.raptorq.crate.proofs.Tables use elem
+from Rattle.raptorq.specs.Solve use Zero, Class, Answer, PlaceOk, RowDone, Copied, answer, bytes_push
+from Rattle.raptorq.specs.Algebra use Unit
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.raptorq.specs.Algebra use
+    Bytes, Equiv, Shape, add_row, scale_row, fma_row, equiv_start, shape_add, shape_scale, shape_fma, equiv_add,
+    equiv_scale, equiv_fma
+from Rattle.raptorq.crate.needs use solve-apply-returns-clause-shape-goal, solve-apply-returns-clause-same-goal,
+    solve-finish-loop-j-preserved-goal, solve-finish-loop-r-preserved-goal, solve-finish-loop-k-preserved-goal,
+    solve-finish-loop-col-preserved-goal, solve-finish-returns-clause-found-goal
+
+-- What an operation that was applied, or one that was not, leaves
+pub kept : (a e a2 e2 : List ℕ) (rows w t : ℕ) → Shape a e rows w t → a2 ≡ a → e2 ≡ e
+    → Shape a2 e2 rows w t × Equiv a e a2 e2 rows w t
+kept a e a2 e2 rows w t sh ha he = rw (ha, he) (sh, equiv_start a e rows w t)
+
+pub added : (a e a2 e2 : List ℕ) (rows w t d s : ℕ) → Shape a e rows w t → d < rows → s < rows → d ≢ s
+    → a2 ≡ add_row a w d s → e2 ≡ add_row e t d s → Shape a2 e2 rows w t × Equiv a e a2 e2 rows w t
+added a e a2 e2 rows w t d s sh hd hs ne ha he =
+    rw (ha, he) (shape_add a e rows w t d s sh, equiv_add a e a e rows w t d s hd hs ne sh (equiv_start a e rows w t))
+
+pub scaled : (a e a2 e2 : List ℕ) (rows w t d b : ℕ) → Shape a e rows w t → d < rows → 0 < b → b < 256
+    → a2 ≡ scale_row a w d b → e2 ≡ scale_row e t d b → Shape a2 e2 rows w t × Equiv a e a2 e2 rows w t
+scaled a e a2 e2 rows w t d b sh hd pos hb ha he =
+    rw (ha, he) (shape_scale a e rows w t d b sh,
+      equiv_scale a e a e rows w t d b hd pos hb sh (equiv_start a e rows w t))
+
+pub fmaed : (a e a2 e2 : List ℕ) (rows w t d s b : ℕ) → Shape a e rows w t → d < rows → s < rows → d ≢ s
+    → b < 256 → a2 ≡ fma_row a w d s b → e2 ≡ fma_row e t d s b → Shape a2 e2 rows w t × Equiv a e a2 e2 rows w t
+fmaed a e a2 e2 rows w t d s b sh hd hs ne hb ha he =
+    rw (ha, he) (shape_fma a e rows w t d s b sh,
+      equiv_fma a e a e rows w t d s b hd hs ne hb sh (equiv_start a e rows w t))
+
+pub solve-apply-returns-clause-shape {𝓁} : solve-apply-returns-clause-shape-goal {𝓁}
+solve-apply-returns-clause-shape known =
+    elim known.match-op.branch [
+      inl way ↦
+        elim way.after-if-d-rows.branch [
+          inl w2 ↦
+            (added _ _ _ _ known.args.rows known.args.w known.args.t way.in-Add.field-0 way.in-Add.field-1
+              known.requires.shape w2.if-d-rows.is w2.if-s-rows.is w2.if-d-s.is w2.add_row.ensures.value
+              w2.add_row-then-d-s.ensures.value).0
+        | inr w2 ↦ (kept _ _ _ _ known.args.rows known.args.w known.args.t known.requires.shape w2.end-a w2.end-e).0
+        ]
+    | inr (inl way) ↦
+        elim way.after-if-d-rows-in-Scale.branch [
+          inl w2 ↦
+            (scaled _ _ _ _ known.args.rows known.args.w known.args.t way.in-Scale.field-0 way.in-Scale.field-1
+              known.requires.shape w2.if-d-rows-in-Scale.is (omega (w2.if-b-ne0.is)) way.ranges-b.b
+              w2.scale_row.ensures.value w2.scale_row-then-b-ne0.ensures.value).0
+        | inr w2 ↦ (kept _ _ _ _ known.args.rows known.args.w known.args.t known.requires.shape w2.end-a w2.end-e).0
+        ]
+    | inr (inr way) ↦
+        elim way.after-if-d-rows-in-Fma.branch [
+          inl w2 ↦
+            (fmaed _ _ _ _ known.args.rows known.args.w known.args.t way.in-Fma.field-0 way.in-Fma.field-1
+              way.in-Fma.field-2 known.requires.shape w2.if-d-rows-in-Fma.is w2.if-s-rows-then-d-rows.is
+              w2.if-d-s-then-s-rows.is way.ranges-b.b w2.fma_row.ensures.value w2.fma_row-then-d-s.ensures.value).0
+        | inr w2 ↦ (kept _ _ _ _ known.args.rows known.args.w known.args.t known.requires.shape w2.end-a w2.end-e).0
+        ]
+    ]
+
+pub solve-apply-returns-clause-same {𝓁} : solve-apply-returns-clause-same-goal {𝓁}
+solve-apply-returns-clause-same known =
+    elim known.match-op.branch [
+      inl way ↦
+        elim way.after-if-d-rows.branch [
+          inl w2 ↦
+            (added _ _ _ _ known.args.rows known.args.w known.args.t way.in-Add.field-0 way.in-Add.field-1
+              known.requires.shape w2.if-d-rows.is w2.if-s-rows.is w2.if-d-s.is w2.add_row.ensures.value
+              w2.add_row-then-d-s.ensures.value).1
+        | inr w2 ↦ (kept _ _ _ _ known.args.rows known.args.w known.args.t known.requires.shape w2.end-a w2.end-e).1
+        ]
+    | inr (inl way) ↦
+        elim way.after-if-d-rows-in-Scale.branch [
+          inl w2 ↦
+            (scaled _ _ _ _ known.args.rows known.args.w known.args.t way.in-Scale.field-0 way.in-Scale.field-1
+              known.requires.shape w2.if-d-rows-in-Scale.is (omega (w2.if-b-ne0.is)) way.ranges-b.b
+              w2.scale_row.ensures.value w2.scale_row-then-b-ne0.ensures.value).1
+        | inr w2 ↦ (kept _ _ _ _ known.args.rows known.args.w known.args.t known.requires.shape w2.end-a w2.end-e).1
+        ]
+    | inr (inr way) ↦
+        elim way.after-if-d-rows-in-Fma.branch [
+          inl w2 ↦
+            (fmaed _ _ _ _ known.args.rows known.args.w known.args.t way.in-Fma.field-0 way.in-Fma.field-1
+              way.in-Fma.field-2 known.requires.shape w2.if-d-rows-in-Fma.is w2.if-s-rows-then-d-rows.is
+              w2.if-d-s-then-s-rows.is way.ranges-b.b w2.fma_row.ensures.value w2.fma_row-then-d-s.ensures.value).1
+        | inr w2 ↦ (kept _ _ _ _ known.args.rows known.args.w known.args.t known.requires.shape w2.end-a w2.end-e).1
+        ]
+    ]
+
+-- Lists that grow at the end
+pub push_at : (l : List ℕ) (x y : ℕ) → y < length l → get_or (l ++ [ x ]) y 0 ≡ get_or l y 0
+push_at l x y lt = get_or-append l [ x ] 0 y lt
+
+pub push_last : (l : List ℕ) (x y : ℕ) → y ≡ length l → get_or (l ++ [ x ]) y 0 ≡ x
+push_last l x y e =
+    let z : y - length l ≡ 0 = omega e in
+    get_or-append_right l [ x ] 0 y (omega e) ∙ ap (λ n. get_or [ x ] n 0) z
+
+pub push_length : (l : List ℕ) (x : ℕ) → length (l ++ [ x ]) ≡ length l + 1
+push_length l x = length-append l [ x ]
+
+pub in_row : (j col t k : ℕ) → j < col → k < t → j * t + k < col * t
+in_row j col t k lt small =
+    let one : suc j * t ≤ col * t = mul-le-mul_right t lt in
+    omega only (one, small)
+
+-- The row loop of `finish`
+abbrev pub RLoop : List ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+RLoop a e place rows w t r = (r ≤ rows) × (length place ≡ w)
+    × ((y : ℕ) → y < w → PlaceOk a place rows w r y) × ((i : ℕ) → i < r → RowDone a e place rows w t i)
+
+pub later : (a place : List ℕ) (rows w r r1 y : ℕ) → r1 ≡ r + 1 → PlaceOk a place rows w r y
+    → PlaceOk a place rows w r1 y
+later a place rows w r r1 y e ok = elim ok [ inl h ↦ inl h | inr h ↦ inr (omega (h.0, e), h.1) ]
+
+pub step_zero : (a e place : List ℕ) (rows w t r r1 : ℕ) → r1 ≡ r + 1 → r < rows → RLoop a e place rows w t r
+    → Zero a w r → ((k : ℕ) → k < t → get_or e (r * t + k) 0 ≡ 0) → RLoop a e place rows w t r1
+step_zero a e place rows w t r r1 e1 lt inv z ez =
+    (omega (e1, lt), inv.1, λ y hy. later a place rows w r r1 y e1 (inv.2 y hy),
+     λ i hi.
+        let cases : (i < r) ⊎ (i ≡ r) = omega (hi, e1) in
+        elim cases [ inl b ↦ inv.3 i b | inr same ↦ rw same (inl (z, ez)) ])
+
+pub step_same : (a e place : List ℕ) (rows w t r r1 c p : ℕ) → r1 ≡ r + 1 → r < rows → RLoop a e place rows w t r
+    → c < w → get_or place c 0 ≡ p → p ≢ rows → Unit a w r c
+    → ((k : ℕ) → k < t → get_or e (r * t + k) 0 ≡ get_or e (p * t + k) 0) → RLoop a e place rows w t r1
+step_same a e place rows w t r r1 c p e1 lt inv hc hp ne u same =
+    let below : get_or place c 0 < rows =
+        elim (inv.2 c hc) [ inl h ↦ absurd (ne (sym hp ∙ h)) | inr h ↦ omega (h.0, lt) ] in
+    (omega (e1, lt), inv.1, λ y hy. later a place rows w r r1 y e1 (inv.2 y hy),
+     λ i hi.
+        let cases : (i < r) ⊎ (i ≡ r) = omega (hi, e1) in
+        elim cases [
+          inl b ↦ inv.3 i b
+        | inr is ↦ rw is (inr (c, hc, u, below, λ k hk. rw hp (same k hk)))
+        ])
+
+pub step_new : (a e place : List ℕ) (rows w t r r1 c : ℕ) → r1 ≡ r + 1 → r < rows → RLoop a e place rows w t r
+    → c < w → get_or place c 0 ≡ rows → Unit a w r c → RLoop a e (set place c r) rows w t r1
+step_new a e place rows w t r r1 c e1 lt inv hc hp u =
+    let at_c : get_or (set place c r) c 0 ≡ r = get_or-set_same place c r 0 (omega (hc, inv.1)) in
+    let others : (y : ℕ) → c ≢ y → get_or (set place c r) y 0 ≡ get_or place y 0 =
+        λ y ne. get_or-set-ne place c y r 0 ne in
+    (omega (e1, lt), length-set place c r ∙ inv.1,
+     λ y hy.
+        let cases : (y ≡ c) ⊎ (c ≢ y) = omega in
+        elim cases [
+          inl is ↦ inr (rw (is, at_c) (omega e1), rw (is, at_c) u)
+        | inr ne ↦ rw (others y ne) (later a place rows w r r1 y e1 (inv.2 y hy))
+        ],
+     λ i hi.
+        let cases : (i < r) ⊎ (i ≡ r) = omega (hi, e1) in
+        elim cases [
+          inl b ↦
+            elim (inv.3 i b) [
+              inl z ↦ inl z
+            | inr v ↦
+                let ne : c ≢ v.0 = λ is. absurd (omega (v.3, hp, ap (λ n. get_or place n 0) is)) in
+                inr (v.0, v.1, v.2, rw (others v.0 ne) v.3, λ k hk. rw (others v.0 ne) (v.4 k hk))
+            ]
+        | inr is ↦ rw is (inr (c, hc, u, rw at_c lt, λ k hk. rw at_c refl))
+        ])
+
+pub zero_of : (a : List ℕ) (w r c : ℕ) → Class a w r c → c ≡ w → Zero a w r
+zero_of a w r c cls is = elim cls [ inl h ↦ h.1 | inr h ↦ absurd (omega (h.0, is)) ]
+
+pub unit_of : (a : List ℕ) (w r c : ℕ) → Class a w r c → c ≢ w → (c < w) × Unit a w r c
+unit_of a w r c cls ne = elim cls [ inl h ↦ absurd (ne h.0) | inr h ↦ h ]
+
+pub solve-finish-loop-j-preserved {𝓁} : solve-finish-loop-j-preserved-goal {𝓁}
+solve-finish-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let pl = known.loop-j.place in
+    let rows = known.args.rows in
+    rw (known.push.ensures.value, known.j.is)
+      (omega (known.loop-j-test.is), push_length pl rows ∙ ap (λ n. n + 1) inv.1,
+       λ y hy.
+         let cases : (y < known.loop-j.j) ⊎ (y ≡ known.loop-j.j) = omega hy in
+         elim cases [
+           inl b ↦ push_at pl rows y (omega (b, inv.1)) ∙ inv.2 y b
+         | inr is ↦ push_last pl rows y (is ∙ sym inv.1)
+         ])
+
+pub solve-finish-loop-r-preserved {𝓁} : solve-finish-loop-r-preserved-goal {𝓁}
+solve-finish-loop-r-preserved known =
+    let inv = known.loop-r.invariant in
+    let a = known.args.a.now in
+    let e = known.args.e.now in
+    let pl = known.loop-r.place in
+    let rows = known.args.rows in
+    let w = known.args.w in
+    let t = known.args.t in
+    let r = known.loop-r.r in
+    let c = known.class_of-c.result in
+    let cls : Class a w r c = known.class_of-c.ensures.value known.if-c-w.is in
+    elim known.if-c-w-2.branch [
+      inl way ↦
+        rw (way.place-is)
+          (step_zero a e pl rows w t r _ known.r.is known.loop-r-test.is inv (zero_of a w r c cls way.if-c-w-2.is)
+            (way.row_zero.ensures.value way.if-not-row_zero.is))
+    | inr way ↦
+        let un = unit_of a w r c cls way.if-c-w-2.is in
+        let pv : get_or pl c 0 ≡ way.element-value.value =
+            sym ((elem way.deref-p.result.now c way.element-value.value way.element-value.is).0 ∙ ap (λ l. get_or l c 0) way.deref-p.ensures.value) in
+        elim way.if-p-rows.branch [
+          inl w2 ↦
+            let now_set : known.if-c-w-2.place ≡ set pl c r =
+                way.place-is ∙ w2.place-is ∙ sym w2.deref_mut.ensures.after ∙ w2.end-value
+                  ∙ ap (λ l. set l c r) w2.deref_mut.ensures.before in
+            rw now_set (step_new a e pl rows w t r _ c known.r.is known.loop-r-test.is inv un.0 (pv ∙ w2.if-p-rows.is) un.1)
+        | inr w2 ↦
+            rw (way.place-is, w2.place-is)
+              (step_same a e pl rows w t r _ c _ known.r.is known.loop-r-test.is inv un.0 pv w2.if-p-rows.is un.1
+                (w2.same_row.ensures.value w2.if-not-same_row.is))
+        ]
+    ]
+
+pub solve-finish-loop-k-preserved {𝓁} : solve-finish-loop-k-preserved-goal {𝓁}
+solve-finish-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let out = known.loop-k.out in
+    let t = known.args.t in
+    let col = known.loop-col.col in
+    let k = known.loop-k.k in
+    let p = known.element-value.value in
+    let v = known.element-value-2.value in
+    let len = inv.5 in
+    let read : v ≡ get_or known.args.e.now (p * t + k) 0 =
+        (elem known.deref.result.now (known.pb.result + k) v known.element-value-2.is).0 ∙ ap (λ l. get_or l (known.pb.result + k) 0) known.deref.ensures.value
+          ∙ ap (λ n. get_or known.args.e.now (n + k) 0) inv.10 in
+    rw (known.push-2.ensures.value, known.k.is)
+      (inv.0, inv.1, inv.2, inv.3, omega (known.loop-k-test.is), push_length out v ∙ omega (len),
+       bytes_push out v inv.6 known.ranges-value.value,
+       λ j y hj hy.
+         let cp = inv.7 j y hj hy in
+         (cp.0, push_at out v (j * t + y) (omega (in_row j col t y hj hy, len)) ∙ cp.1),
+       inv.8, inv.9, inv.10,
+       λ y hy.
+         let cases : (y < k) ⊎ (y ≡ k) = omega hy in
+         elim cases [
+           inl b ↦ push_at out v (col * t + y) (omega (b, len)) ∙ inv.11 y b
+         | inr is ↦ push_last out v (col * t + y) (omega (is, len)) ∙ rw is read
+         ])
+
+pub solve-finish-loop-col-preserved {𝓁} : solve-finish-loop-col-preserved-goal {𝓁}
+solve-finish-loop-col-preserved known =
+    let inv = known.loop-k.invariant in
+    let t = known.args.t in
+    let col = known.loop-col.col in
+    let kt : known.loop-k.k ≡ t = omega (inv.4, known.loop-k-test.is) in
+    rw known.col.is
+      (omega (inv.0), inv.1, inv.2, inv.3, inv.5 ∙ omega (kt), inv.6,
+       λ j y hj hy.
+         let cases : (j < col) ⊎ (j ≡ col) = omega hj in
+         elim cases [
+           inl b ↦ inv.7 j y b hy
+         | inr is ↦ rw is (rw inv.8 (inv.9, inv.11 y (omega (hy, kt))))
+         ])
+
+pub solve-finish-returns-clause-found {𝓁} : solve-finish-returns-clause-found-goal {𝓁}
+solve-finish-returns-clause-found known out found =
+    let inv = known.loop-col.invariant in
+    let same : known.loop-col.out ≡ out = cc in
+    let cw : known.loop-col.col ≡ known.args.w = omega (inv.0, known.loop-col-test.is) in
+    rw (← same)
+      (answer _ _ _ _ known.args.rows known.args.w known.args.t inv.2 inv.3 (rw (← cw) inv.4) inv.5 (rw (← cw) inv.6))

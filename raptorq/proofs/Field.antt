@@ -1,0 +1,33 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Field ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, ℕ, refl, ◌%◌, ◌<◌, ◌≡◌
+from native.List use get_elem?-eq-get_or, get_or
+from Rattle.raptorq.specs.Field use log, power, powers, logarithms
+use Rattle.raptorq.crate.contracts as ct
+from Rattle.raptorq.crate.needs use field-log-returns-goal, field-power-returns-goal
+
+pub same_log {𝓁} : ct.field-LOG-value {𝓁} ≡ logarithms
+unfolding logarithms
+same_log = refl
+
+pub same_exp {𝓁} : ct.field-EXP-value {𝓁} ≡ powers
+unfolding powers
+same_exp = refl
+
+pub field-log-returns {𝓁} : field-log-returns-goal {𝓁}
+unfolding log
+field-log-returns known =
+    let table = ct.field-LOG-value {𝓁} in
+    let at_x = get_elem?-eq-get_or table 0 {n = known.args.x} (omega known.ranges.x) in
+    grind only (same_log {𝓁}, at_x, known.element-value.is)
+
+pub field-power-returns {𝓁} : field-power-returns-goal {𝓁}
+unfolding power
+field-power-returns known =
+    let table = ct.field-EXP-value {𝓁} in
+    let at_x = get_elem?-eq-get_or table 0 {n = known.args.exponent % 255} grind in
+    grind only (same_exp {𝓁}, at_x, known.element-value.is)

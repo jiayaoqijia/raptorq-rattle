@@ -1,0 +1,75 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The object level of RFC 6330 section 4: the payload id of a packet, the object transmission information, and the
+-- partition of section 4.4.1.2, as the crate writes them in bytes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, cond, eqb, false, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, [], ◌∷◌, ◌++◌, ◌^◌
+from native.List use get_or
+from native.Nat use div-add-mod, mod-lt, mul_comm, div-le_self, mod-eq_of_lt, mul-add, mul-sub, mul-le-mul_right
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌
+
+-- ⌈n / d⌉ as the crate's int_div_ceil gives it, cut to 32 bits
+abbrev pub div_ceil : ℕ → ℕ → ℕ
+div_ceil n d = cond (eqb (n % d) 0) (n / d % 4294967296) ((n / d + 1) % 4294967296)
+
+-- The four bytes of a payload id: the source block number, then the encoding symbol id in 24 bits, high byte first
+abbrev pub payload_bytes : ℕ → ℕ → List ℕ
+payload_bytes sbn esi = sbn ∷ (esi / 65536 % 256) ∷ (esi / 256 % 256) ∷ (esi % 256) ∷ []
+
+-- The encoding symbol id of four bytes
+abbrev pub payload_esi : List ℕ → ℕ
+payload_esi d = get_or d 1 0 * 65536 + get_or d 2 0 * 256 + get_or d 3 0
+
+-- The twelve bytes of the object transmission information: 40 bits of transfer length, a zero byte, 16 bits of symbol
+-- size, the number of source blocks, 16 bits of sub-blocks and the alignment
+abbrev pub oti_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+oti_bytes f t z n al =
+    (f / 4294967296 % 256) ∷ (f / 16777216 % 256) ∷ (f / 65536 % 256) ∷ (f / 256 % 256) ∷ (f % 256) ∷ 0
+      ∷ (t / 256 % 256) ∷ (t % 256) ∷ z ∷ (n / 256 % 256) ∷ (n % 256) ∷ al ∷ []
+
+-- The transfer length of twelve bytes
+abbrev pub oti_length : List ℕ → ℕ
+oti_length d =
+    get_or d 0 0 * 4294967296 + get_or d 1 0 * 16777216 + get_or d 2 0 * 65536 + get_or d 3 0 * 256 + get_or d 4 0
+
+-- Section 4.4.1.2: i things into j parts, jl of size il and js of size is
+abbrev pub partition : ℕ → ℕ → ℕ × ℕ × ℕ × ℕ
+partition i j =
+    let is = i / j in
+    let jl = i - is * j in
+    (div_ceil i j, is, jl, j - jl)
+
+-- The parts add up: jl parts of il and js parts of is make i
+pub partition_sum : (i j : ℕ) → 0 < j → i < 4294967296
+    → (partition i j).2 * (partition i j).0 + (partition i j).3 * (partition i j).1 ≡ i
+partition_sum i j pos small =
+    let q = i / j in
+    let r = i % j in
+    let whole : j * q + r ≡ i = div-add-mod i j in
+    let rl : r < j = mod-lt i {m = j} pos in
+    let jq : q * j ≡ j * q = mul_comm q j in
+    let jl : i - q * j ≡ r = omega (whole, jq) in
+    let qle : q ≤ i = div-le_self i j in
+    let cases : (r ≡ 0) ⊎ (0 < r) = omega in
+    elim cases [
+      inl z ↦
+        let e : eqb (i % j) 0 ≡ true = grind (z) in
+        let c : div_ceil i j ≡ q = rw (e) (mod-eq_of_lt {n = q} {m = 4294967296} (omega (qle, small))) in
+        let jz : j - r ≡ j = omega z in
+        let f : (j - r) * q ≡ j * q = ap (λ y. y * q) jz in
+        let g : r * q ≡ 0 = ap (λ y. y * q) z ∙ omega in
+        rw (jl, c) (omega (f, g, whole, z))
+    | inr p ↦
+        let e : eqb (i % j) 0 ≡ false = grind (p) in
+        let qj : 1 * q ≤ j * q = mul-le-mul_right q (omega pos) in
+        let qs : q + 1 < 4294967296 = omega (qj, small, p, whole) in
+        let c : div_ceil i j ≡ q + 1 = rw (e) (mod-eq_of_lt {n = q + 1} {m = 4294967296} qs) in
+        let m1 : r * (q + 1) ≡ r * q + r * 1 = mul-add r q 1 in
+        let m2 : (j - r) * q ≡ j * q - r * q =
+            mul_comm (j - r) q ∙ mul-sub q j r ∙ ap (λ y. y - q * r) (mul_comm q j) ∙ ap (λ y. j * q - y) (mul_comm q r) in
+        let m3 : r * q ≤ j * q = mul-le-mul_right q (omega rl) in
+        rw (jl, c) (omega (m1, m2, m3, whole))
+    ]

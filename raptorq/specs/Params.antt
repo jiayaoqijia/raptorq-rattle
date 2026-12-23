@@ -1,0 +1,138 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Facts of the table of section 5.6, checked row by row: the sizes that the code divides by or subtracts are in
+-- range, and the row of each K' is its own.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], ◌∷◌, cond, eqb, false, inl, inr, leb, ltb, refl, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_or, length
+from Rattle.raptorq.specs.Tables use k_primes, js, ss, hs, ws, p1s, degrees
+from Rattle.raptorq.specs.Rfc use row_of, k_prime_of, j_of, s_of, h_of, w_of, p1_of, l_of, p_of, b_of, find_first
+
+abbrev all_below : ℕ → (ℕ → Bool) → Bool
+all_below zero f = true
+all_below (suc n) f = f n && all_below n f
+
+at_index : (n : ℕ) (f : ℕ → Bool) (i : ℕ) → i < n → all_below n f ≡ true → f i ≡ true
+at_index zero f i bound _ = absurd (omega bound)
+at_index (suc n) f i bound holds =
+    let cases : (i ≡ n) ⊎ (i < n) = omega bound in
+    elim cases [
+      inl last ↦ grind only (last, holds)
+    | inr earlier ↦ at_index n f i earlier (grind only holds)
+    ]
+
+abbrev row_ok : ℕ → Bool
+row_ok i =
+    let kp = get_or k_primes i 0 in
+    let s = get_or ss i 0 in
+    let h = get_or hs i 0 in
+    let w = get_or ws i 0 in
+    let p1 = get_or p1s i 0 in
+    leb 10 kp && leb kp 56403 && leb 1 s && leb 2 h && leb (s + 3) w && ltb w (kp + s + h) &&
+    leb (kp + s + h - w) p1 && leb (kp + s + h) 60000 && leb 2 p1 && leb p1 1031 && leb (get_or js i 0) 1023 && eqb (row_of kp) i
+
+rows_ok : all_below 477 row_ok ≡ true
+unfolding k_primes js ss hs ws p1s
+rows_ok = refl
+
+-- The facts of the row of K'
+abbrev pub Facts : ℕ → Type 0
+Facts kp =
+    (10 ≤ kp) × (kp ≤ 56403) × (1 ≤ s_of kp) × (2 ≤ h_of kp) × (s_of kp + 3 ≤ w_of kp) × (w_of kp < l_of kp) ×
+    (p_of kp ≤ p1_of kp) × (l_of kp ≤ 60000) × (2 ≤ p1_of kp) × (p1_of kp ≤ 1031) × (j_of kp ≤ 1023) × (row_of kp ≡ row_of (k_prime_of kp))
+
+pub find_first_le : (p : ℕ → Bool) (l : List ℕ) (i : ℕ) → p (get_or l i 0) ≡ true → i < length l → find_first p l ≤ i
+find_first_le p [] i hit lt = absurd (omega lt)
+find_first_le p (x ∷ xs) zero hit lt = grind only (hit)
+find_first_le p (x ∷ xs) (suc i) hit lt =
+    let rest = find_first_le p xs i hit (omega lt) in
+    grind only (rest)
+
+last_k : get_or k_primes 476 0 ≡ 56403
+unfolding k_primes
+last_k = refl
+
+k_length : length k_primes ≡ 477
+unfolding k_primes
+k_length = refl
+
+pub row_small : (k : ℕ) → k ≤ 56403 → row_of k < 477
+row_small k h =
+    let le = find_first_le (λ x. leb k x) k_primes 476 (grind only (last_k, h)) (omega k_length) in
+    omega le
+
+pub facts : (k : ℕ) → k ≤ 56403 → Facts (k_prime_of k)
+facts k h =
+    let i = row_of k in
+    let ok = at_index 477 row_ok i (row_small k h) rows_ok in
+    let same : row_of (k_prime_of k) ≡ i = grind only (ok) in
+    grind only (ok, same)
+
+-- The fields of the parameters of a block, for its K'
+abbrev pub Valid : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Valid kp j s h w p1 l p b =
+    (j ≡ j_of kp) × (s ≡ s_of kp) × (h ≡ h_of kp) × (w ≡ w_of kp) × (p1 ≡ p1_of kp) × (l ≡ l_of kp) ×
+    (p ≡ p_of kp) × (b ≡ b_of kp) × Facts kp
+
+pub find_first_at : (p : ℕ → Bool) (l : List ℕ) (i : ℕ) → i < length l → p (get_or l i 0) ≡ true
+    → ((j : ℕ) → j < i → p (get_or l j 0) ≡ false) → find_first p l ≡ i
+find_first_at p [] i lt hit miss = absurd (omega lt)
+find_first_at p (x ∷ xs) zero lt hit miss = grind only (hit)
+find_first_at p (x ∷ xs) (suc i) lt hit miss =
+    let first : p x ≡ false = miss 0 omega in
+    let rest = find_first_at p xs i (omega lt) hit (λ j hj. miss (suc j) (omega hj)) in
+    grind only (first, rest)
+
+pub last_k_prime : get_or k_primes 476 0 ≡ 56403
+last_k_prime = last_k
+
+pub k_primes_length : length k_primes ≡ 477
+k_primes_length = k_length
+
+pub row_of_kp : (k : ℕ) → k ≤ 56403 → row_of (k_prime_of k) ≡ row_of k
+row_of_kp k h =
+    let ok = at_index 477 row_ok (row_of k) (row_small k h) rows_ok in
+    grind only (ok)
+
+-- The parameters of row i of the table, for k source symbols
+pub valid_row : (k : ℕ) → k ≤ 56403 →
+    Valid (get_or k_primes (row_of k) 0) (get_or js (row_of k) 0) (get_or ss (row_of k) 0) (get_or hs (row_of k) 0)
+        (get_or ws (row_of k) 0) (get_or p1s (row_of k) 0)
+        (get_or k_primes (row_of k) 0 + get_or ss (row_of k) 0 + get_or hs (row_of k) 0)
+        (get_or k_primes (row_of k) 0 + get_or ss (row_of k) 0 + get_or hs (row_of k) 0 - get_or ws (row_of k) 0)
+        (get_or ws (row_of k) 0 - get_or ss (row_of k) 0)
+valid_row k h =
+    let f = facts k h in
+    let same = row_of_kp k h in
+    grind only (f, same)
+
+pub last_degree : get_or degrees 30 0 ≡ 1048576
+unfolding degrees
+last_degree = refl
+
+pub degrees_length : length degrees ≡ 31
+unfolding degrees
+degrees_length = refl
+
+-- The values that the code reads from row i of the table
+pub new_facts : (k i kv sv hv wv jv pv : ℕ) → k ≤ 56403 → i ≡ row_of k → kv ≡ get_or k_primes i 0
+    → sv ≡ get_or ss i 0 → hv ≡ get_or hs i 0 → wv ≡ get_or ws i 0 → jv ≡ get_or js i 0 → pv ≡ get_or p1s i 0
+    → Valid kv jv sv hv wv pv (kv + sv + hv) (kv + sv + hv - wv) (wv - sv) × (kv ≡ k_prime_of k)
+new_facts k i kv sv hv wv jv pv h ei ek es eh ew ej ep =
+    rw (ek, es, eh, ew, ej, ep, ei) (valid_row k h, refl)
+
+pub find_first_hit : (p : ℕ → Bool) (l : List ℕ) (i : ℕ) → p (get_or l i 0) ≡ true → i < length l
+    → p (get_or l (find_first p l) 0) ≡ true
+find_first_hit p [] i hit lt = absurd (omega lt)
+find_first_hit p (x ∷ xs) zero hit lt = grind only (hit)
+find_first_hit p (x ∷ xs) (suc i) hit lt =
+    let rest = find_first_hit p xs i hit (omega lt) in
+    grind only (rest)
+
+-- K' is at least K
+pub k_le : (k : ℕ) → k ≤ 56403 → k ≤ k_prime_of k
+k_le k h =
+    let hit = find_first_hit (λ x. leb k x) k_primes 476 (grind only (last_k, h)) (omega k_length) in
+    grind only (hit)

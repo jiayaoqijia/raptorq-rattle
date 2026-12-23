@@ -1,0 +1,375 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Linear algebra over GF(256), for the systems of RFC 6330. A matrix of width w is one list, row by row: its entry
+-- (i, j) is at i * w + j. A system has a matrix A of width w and a matrix D of width t, the symbols, with as many
+-- rows; C, of width t, solves it when row i of A times C is row i of D for every row (`Solves`). The row operations
+-- of the decoder (adding a row to another, scaling a row, adding a multiple of a row) keep every solution a solution
+-- (`forward_*`), and those that can be undone lose none (`backward_*`). A row that is 1 in column j and 0 elsewhere
+-- fixes row j of every solution (`unit_fixes`).
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_xor, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌
+from native.List use get_or, length, set, elements, lengths, get_or-set_same, get_or-set-ne, length-set, ext_get_or,
+    get_or-eq_default
+from native.Nat use mul-le-mul_right, add-mul
+from std.Path use ap, subst, sym, ◌∙◌
+from native.Bits use bit_xor_assoc, bit_xor_comm, bit_xor_left_comm, bit_xor_cancel_right, bit_xor-lt-two-pow,
+    zero-bit_xor, bit_xor-zero
+from Rattle.raptorq.specs.Field use mul, inv, mul_small, mul_zero, mul_comm, mul_one, mul_distrib, mul_assoc,
+    inv_small, div_cancel
+
+-- Every entry is a byte
+abbrev pub Bytes : List ℕ → Type 0
+Bytes m = (p : ℕ) → get_or m p 0 < 256
+
+-- Entry (i, k) of A times C, over the first j columns of A
+abbrev pub dot : List ℕ → ℕ → ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ
+dot a w i c t k zero = 0
+dot a w i c t k (suc j) = bit_xor (dot a w i c t k j) (mul (get_or a (i * w + j) 0) (get_or c (j * t + k) 0))
+
+-- C solves the system of the matrix a and the symbols d, with rows rows
+abbrev pub Solves : List ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → Type 0
+Solves a d c rows w t = (i k : ℕ) → i < rows → k < t → dot a w i c t k w ≡ get_or d (i * t + k) 0
+
+-- Row d of a matrix of width w, with each column x below j replaced by f x
+abbrev pub update : List ℕ → ℕ → ℕ → (ℕ → ℕ) → ℕ → List ℕ
+update m w d f zero = m
+update m w d f (suc j) = set (update m w d f j) (d * w + j) (f j)
+
+-- The three row operations: row d plus row s, row d times b, and row d plus row s times b
+abbrev pub add_row : List ℕ → ℕ → ℕ → ℕ → List ℕ
+add_row m w d s = update m w d (λ x. bit_xor (get_or m (d * w + x) 0) (get_or m (s * w + x) 0)) w
+
+abbrev pub scale_row : List ℕ → ℕ → ℕ → ℕ → List ℕ
+scale_row m w d b = update m w d (λ x. mul b (get_or m (d * w + x) 0)) w
+
+abbrev pub fma_row : List ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+fma_row m w d s b = update m w d (λ x. bit_xor (get_or m (d * w + x) 0) (mul b (get_or m (s * w + x) 0))) w
+
+-- Row r is 1 in column j and 0 in the others
+abbrev pub Unit : List ℕ → ℕ → ℕ → ℕ → Type 0
+Unit a w r j = (x : ℕ) → x < w → get_or a (r * w + x) 0 ≡ cond (eqb x j) 1 0
+
+-- Updates
+
+pub length_update : (m : List ℕ) (w d : ℕ) (f : ℕ → ℕ) (j : ℕ) → length (update m w d f j) ≡ length m
+length_update m w d f zero = refl
+length_update m w d f (suc j) = length-set (update m w d f j) (d * w + j) (f j) ∙ length_update m w d f j
+
+pub update_out : (m : List ℕ) (w d : ℕ) (f : ℕ → ℕ) (j p : ℕ)
+    → (p < d * w) ⊎ (d * w + j ≤ p) → get_or (update m w d f j) p 0 ≡ get_or m p 0
+update_out m w d f zero p h = refl
+update_out m w d f (suc j) p h =
+    let other : d * w + j ≢ p = λ e. elim h [ inl lt ↦ absurd (omega (lt, e)) | inr ge ↦ absurd (omega (ge, e)) ] in
+    let weaker : (p < d * w) ⊎ (d * w + j ≤ p) = elim h [ inl lt ↦ inl lt | inr ge ↦ inr (omega ge) ] in
+    get_or-set-ne (update m w d f j) (d * w + j) p (f j) 0 other ∙ update_out m w d f j p weaker
+
+pub update_in : (m : List ℕ) (w d : ℕ) (f : ℕ → ℕ) (j x : ℕ)
+    → x < j → d * w + x < length m → get_or (update m w d f j) (d * w + x) 0 ≡ f x
+update_in m w d f zero x lt h = absurd (omega lt)
+update_in m w d f (suc j) x lt h =
+    let cases : (x ≡ j) ⊎ (x < j) = omega lt in
+    elim cases [
+      inl same ↦
+        let long : d * w + j < length (update m w d f j) = omega (length_update m w d f j, h, same) in
+        rw (same) (get_or-set_same (update m w d f j) (d * w + j) (f j) 0 long)
+    | inr below ↦
+        let other : d * w + j ≢ d * w + x = λ e. absurd (omega (e, below)) in
+        get_or-set-ne (update m w d f j) (d * w + j) (d * w + x) (f j) 0 other ∙ update_in m w d f j x below h
+    ]
+
+pub bytes_update : (m : List ℕ) (w d : ℕ) (f : ℕ → ℕ) (j : ℕ) → Bytes m → ((x : ℕ) → f x < 256)
+    → Bytes (update m w d f j)
+bytes_update m w d f zero hm hf p = hm p
+bytes_update m w d f (suc j) hm hf p =
+    let before = update m w d f j in
+    let rest = bytes_update m w d f j hm hf in
+    let cases : (length before ≤ p) ⊎ ((p < length before) × (p ≡ d * w + j)) ⊎ (p ≢ d * w + j) = omega in
+    elim cases [
+      inl past ↦ rw (get_or-eq_default (set before (d * w + j) (f j)) 0 {n = p}
+        (omega (length-set before (d * w + j) (f j), past))) omega
+    | inr more ↦ elim more [
+        inl hit ↦ rw (hit.1, get_or-set_same before (d * w + j) (f j) 0 (omega (hit.0, hit.1))) (hf j)
+      | inr miss ↦ rw (get_or-set-ne before (d * w + j) p (f j) 0 (λ e. miss (sym e))) (rest p)
+      ]
+    ]
+
+-- Two rows of one matrix are apart, and each fits in the matrix
+pub apart : (w i d x : ℕ) → i ≢ d → x < w → (i * w + x < d * w) ⊎ (d * w + w ≤ i * w + x)
+apart w i d x ne lt =
+    let cases : (suc i ≤ d) ⊎ (suc d ≤ i) = omega ne in
+    elim cases [
+      inl below ↦ inl (omega (mul-le-mul_right w below, add-mul i 1 w))
+    | inr above ↦ inr (omega (mul-le-mul_right w above, add-mul d 1 w))
+    ]
+
+pub row_end : (w d rows : ℕ) → d < rows → d * w + w ≤ rows * w
+row_end w d rows lt = omega (mul-le-mul_right w lt, add-mul d 1 w)
+
+-- Sums of bytes
+
+pub xor_small : (a b : ℕ) → a < 256 → b < 256 → bit_xor a b < 256
+xor_small a b ha hb = bit_xor-lt-two-pow 8 a b ha hb
+
+pub xor4 : (x y u v : ℕ) → bit_xor (bit_xor x y) (bit_xor u v) ≡ bit_xor (bit_xor x u) (bit_xor y v)
+xor4 x y u v =
+    rw (bit_xor_assoc x y (bit_xor u v), bit_xor_left_comm y u v, bit_xor_assoc x u (bit_xor y v)) refl
+
+pub mul_left_distrib : (a b c : ℕ) → a < 256 → b < 256 → c < 256
+    → mul a (bit_xor b c) ≡ bit_xor (mul a b) (mul a c)
+mul_left_distrib a b c ha hb hc =
+    rw (mul_comm a (bit_xor b c), mul_distrib b c a hb hc ha, mul_comm b a, mul_comm c a) refl
+
+pub dot_small : (a : List ℕ) (w i : ℕ) (c : List ℕ) (t k j : ℕ) → dot a w i c t k j < 256
+dot_small a w i c t k zero = omega
+dot_small a w i c t k (suc j) =
+    xor_small (dot a w i c t k j) (mul (get_or a (i * w + j) 0) (get_or c (j * t + k) 0))
+        (dot_small a w i c t k j) (mul_small (get_or a (i * w + j) 0) (get_or c (j * t + k) 0))
+
+-- A row times C depends on the row alone
+pub dot_same : (a b c : List ℕ) (w i t k j : ℕ)
+    → ((x : ℕ) → x < j → get_or a (i * w + x) 0 ≡ get_or b (i * w + x) 0) → dot a w i c t k j ≡ dot b w i c t k j
+dot_same a b c w i t k zero h = refl
+dot_same a b c w i t k (suc j) h =
+    let rest = dot_same a b c w i t k j (λ x lt. h x (omega lt)) in
+    rw (rest, h j omega) refl
+
+-- The changed row times C
+
+pub dot_add : (a c : List ℕ) (w d s t k j : ℕ) → j ≤ w → d * w + w ≤ length a → Bytes a → Bytes c
+    → dot (add_row a w d s) w d c t k j ≡ bit_xor (dot a w d c t k j) (dot a w s c t k j)
+dot_add a c w d s t k zero le fits ha hc = refl
+dot_add a c w d s t k (suc j) le fits ha hc =
+    let adj = get_or a (d * w + j) 0 in
+    let asj = get_or a (s * w + j) 0 in
+    let cj = get_or c (j * t + k) 0 in
+    let entry : get_or (add_row a w d s) (d * w + j) 0 ≡ bit_xor adj asj =
+        update_in a w d (λ x. bit_xor (get_or a (d * w + x) 0) (get_or a (s * w + x) 0)) w j (omega le)
+            (omega (le, fits)) in
+    let rest = dot_add a c w d s t k j (omega le) fits ha hc in
+    let split = mul_distrib adj asj cj (ha (d * w + j)) (ha (s * w + j)) (hc (j * t + k)) in
+    rw (rest, entry, split, xor4 (dot a w d c t k j) (dot a w s c t k j) (mul adj cj) (mul asj cj)) refl
+
+pub dot_scale : (a c : List ℕ) (w d b t k j : ℕ) → j ≤ w → d * w + w ≤ length a → Bytes a → Bytes c → b < 256
+    → dot (scale_row a w d b) w d c t k j ≡ mul b (dot a w d c t k j)
+dot_scale a c w d b t k zero le fits ha hc hb = sym (mul_zero b)
+dot_scale a c w d b t k (suc j) le fits ha hc hb =
+    let adj = get_or a (d * w + j) 0 in
+    let cj = get_or c (j * t + k) 0 in
+    let entry : get_or (scale_row a w d b) (d * w + j) 0 ≡ mul b adj =
+        update_in a w d (λ x. mul b (get_or a (d * w + x) 0)) w j (omega le) (omega (le, fits)) in
+    let rest = dot_scale a c w d b t k j (omega le) fits ha hc hb in
+    let out = mul_left_distrib b (dot a w d c t k j) (mul adj cj) hb (dot_small a w d c t k j) (mul_small adj cj) in
+    rw (rest, entry, out, mul_assoc b adj cj hb (ha (d * w + j)) (hc (j * t + k))) refl
+
+pub dot_fma : (a c : List ℕ) (w d s b t k j : ℕ) → j ≤ w → d * w + w ≤ length a → Bytes a → Bytes c → b < 256
+    → dot (fma_row a w d s b) w d c t k j ≡ bit_xor (dot a w d c t k j) (mul b (dot a w s c t k j))
+dot_fma a c w d s b t k zero le fits ha hc hb = rw (mul_zero b) refl
+dot_fma a c w d s b t k (suc j) le fits ha hc hb =
+    let adj = get_or a (d * w + j) 0 in
+    let asj = get_or a (s * w + j) 0 in
+    let cj = get_or c (j * t + k) 0 in
+    let entry : get_or (fma_row a w d s b) (d * w + j) 0 ≡ bit_xor adj (mul b asj) =
+        update_in a w d (λ x. bit_xor (get_or a (d * w + x) 0) (mul b (get_or a (s * w + x) 0))) w j (omega le)
+            (omega (le, fits)) in
+    let rest = dot_fma a c w d s b t k j (omega le) fits ha hc hb in
+    let split = mul_distrib adj (mul b asj) cj (ha (d * w + j)) (mul_small b asj) (hc (j * t + k)) in
+    let out = mul_left_distrib b (dot a w s c t k j) (mul asj cj) hb (dot_small a w s c t k j) (mul_small asj cj) in
+    rw (rest, entry, split, mul_assoc b asj cj hb (ha (s * w + j)) (hc (j * t + k)), out,
+        xor4 (dot a w d c t k j) (mul b (dot a w s c t k j)) (mul adj cj) (mul b (mul asj cj))) refl
+
+-- Keeping solutions
+
+pub forward_update : (a e c : List ℕ) (rows w t d : ℕ) (f g : ℕ → ℕ) → d < rows → length e ≡ rows * t
+    → Solves a e c rows w t → ((k : ℕ) → k < t → dot (update a w d f w) w d c t k w ≡ g k)
+    → Solves (update a w d f w) (update e t d g t) c rows w t
+forward_update a e c rows w t d f g hd le sol row i k hi hk =
+    let cases : (i ≡ d) ⊎ (i ≢ d) = omega in
+    elim cases [
+      inl same ↦
+        let fits : d * t + k < length e = omega (row_end t d rows hd, le, hk) in
+        rw (same, row k hk, update_in e t d g t k hk fits) refl
+    | inr ne ↦
+        let left = dot_same (update a w d f w) a c w i t k w
+            (λ x lt. update_out a w d f w (i * w + x) (apart w i d x ne lt)) in
+        left ∙ sol i k hi hk ∙ sym (update_out e t d g t (i * t + k) (apart t i d k ne hk))
+    ]
+
+pub forward_add : (a e c : List ℕ) (rows w t d s : ℕ) → d < rows → s < rows → length a ≡ rows * w
+    → length e ≡ rows * t → Bytes a → Bytes c → Solves a e c rows w t
+    → Solves (add_row a w d s) (add_row e t d s) c rows w t
+forward_add a e c rows w t d s hd hs la le ha hc sol =
+    forward_update a e c rows w t d (λ x. bit_xor (get_or a (d * w + x) 0) (get_or a (s * w + x) 0))
+        (λ x. bit_xor (get_or e (d * t + x) 0) (get_or e (s * t + x) 0)) hd le sol
+        (λ k hk. rw (dot_add a c w d s t k w (omega) (omega (row_end w d rows hd, la)) ha hc, sol d k hd hk,
+            sol s k hs hk) refl)
+
+pub forward_scale : (a e c : List ℕ) (rows w t d b : ℕ) → d < rows → b < 256 → length a ≡ rows * w
+    → length e ≡ rows * t → Bytes a → Bytes c → Solves a e c rows w t
+    → Solves (scale_row a w d b) (scale_row e t d b) c rows w t
+forward_scale a e c rows w t d b hd hb la le ha hc sol =
+    forward_update a e c rows w t d (λ x. mul b (get_or a (d * w + x) 0)) (λ x. mul b (get_or e (d * t + x) 0)) hd le
+        sol (λ k hk. rw (dot_scale a c w d b t k w (omega) (omega (row_end w d rows hd, la)) ha hc hb, sol d k hd hk)
+            refl)
+
+pub forward_fma : (a e c : List ℕ) (rows w t d s b : ℕ) → d < rows → s < rows → b < 256 → length a ≡ rows * w
+    → length e ≡ rows * t → Bytes a → Bytes c → Solves a e c rows w t
+    → Solves (fma_row a w d s b) (fma_row e t d s b) c rows w t
+forward_fma a e c rows w t d s b hd hs hb la le ha hc sol =
+    forward_update a e c rows w t d (λ x. bit_xor (get_or a (d * w + x) 0) (mul b (get_or a (s * w + x) 0)))
+        (λ x. bit_xor (get_or e (d * t + x) 0) (mul b (get_or e (s * t + x) 0))) hd le sol
+        (λ k hk. rw (dot_fma a c w d s b t k w (omega) (omega (row_end w d rows hd, la)) ha hc hb, sol d k hd hk,
+            sol s k hs hk) refl)
+
+-- A unit row fixes its symbol
+
+pub dot_unit : (a c : List ℕ) (w r j t k n : ℕ) → n ≤ w → Unit a w r j → Bytes c
+    → dot a w r c t k n ≡ cond (ltb j n) (get_or c (j * t + k) 0) 0
+dot_unit a c w r j t k zero le u hc = grind
+dot_unit a c w r j t k (suc n) le u hc =
+    let rest = dot_unit a c w r j t k n (omega le) u hc in
+    let entry = u n (omega le) in
+    let cn = get_or c (n * t + k) 0 in
+    let cases : (n ≡ j) ⊎ (n ≢ j) = omega in
+    elim cases [
+      inl same ↦
+        let one : mul 1 cn ≡ cn = mul_comm 1 cn ∙ mul_one cn (hc (n * t + k)) in
+        grind (rest, entry, one, same, zero-bit_xor)
+    | inr ne ↦ grind (rest, entry, ne, bit_xor-zero)
+    ]
+
+pub unit_fixes : (a e c : List ℕ) (rows w t r j k : ℕ) → r < rows → j < w → k < t → Unit a w r j → Bytes c
+    → Solves a e c rows w t → get_or c (j * t + k) 0 ≡ get_or e (r * t + k) 0
+unit_fixes a e c rows w t r j k hr hj hk u hc sol =
+    let at_unit = dot_unit a c w r j t k w (omega) u hc in
+    grind (at_unit, sol r k hr hk, hj)
+
+-- Undoing the row operations
+
+-- Two matrices are equal if they agree off row d and on row d
+pub same_entries : (a b : List ℕ) (w d : ℕ) → length a ≡ length b
+    → ((p : ℕ) → (p < d * w) ⊎ (d * w + w ≤ p) → get_or a p 0 ≡ get_or b p 0)
+    → ((x : ℕ) → x < w → d * w + x < length a → get_or a (d * w + x) 0 ≡ get_or b (d * w + x) 0)
+    → a ≡ b
+same_entries a b w d len off on =
+    ext_get_or 0 a b len (λ p lt.
+        let cases : (p < d * w) ⊎ (d * w + w ≤ p) ⊎ ((d * w ≤ p) × (p < d * w + w)) = omega in
+        elim cases [
+          inl below ↦ off p (inl below)
+        | inr more ↦ elim more [
+            inl above ↦ off p (inr above)
+          | inr inside ↦
+              let x = p - d * w in
+              let at : d * w + x ≡ p = omega inside.0 in
+              subst (λ q. get_or a q 0 ≡ get_or b q 0) at (on x (omega inside.1) (omega (at, lt)))
+          ]
+        ])
+
+pub add_twice : (m : List ℕ) (w d s : ℕ) → d ≢ s → add_row (add_row m w d s) w d s ≡ m
+add_twice m w d s ne =
+    let f : ℕ → ℕ = λ x. bit_xor (get_or m (d * w + x) 0) (get_or m (s * w + x) 0) in
+    let once = add_row m w d s in
+    let g : ℕ → ℕ = λ x. bit_xor (get_or once (d * w + x) 0) (get_or once (s * w + x) 0) in
+    let len = length_update once w d g w ∙ length_update m w d f w in
+    same_entries (add_row once w d s) m w d len
+        (λ p out. update_out once w d g w p out ∙ update_out m w d f w p out)
+        (λ x lt fits.
+            let fits1 : d * w + x < length m = omega (fits, len) in
+            let mine = update_in m w d f w x lt fits1 in
+            let other = update_out m w d f w (s * w + x) (apart w s d x (λ e. ne (sym e)) lt) in
+            let outer = update_in once w d g w x lt (omega (fits1, length_update m w d f w)) in
+            rw (outer, mine, other, bit_xor_cancel_right (get_or m (d * w + x) 0) (get_or m (s * w + x) 0)) refl)
+
+pub fma_twice : (m : List ℕ) (w d s b : ℕ) → d ≢ s → fma_row (fma_row m w d s b) w d s b ≡ m
+fma_twice m w d s b ne =
+    let f : ℕ → ℕ = λ x. bit_xor (get_or m (d * w + x) 0) (mul b (get_or m (s * w + x) 0)) in
+    let once = fma_row m w d s b in
+    let g : ℕ → ℕ = λ x. bit_xor (get_or once (d * w + x) 0) (mul b (get_or once (s * w + x) 0)) in
+    let len = length_update once w d g w ∙ length_update m w d f w in
+    same_entries (fma_row once w d s b) m w d len
+        (λ p out. update_out once w d g w p out ∙ update_out m w d f w p out)
+        (λ x lt fits.
+            let fits1 : d * w + x < length m = omega (fits, len) in
+            let mine = update_in m w d f w x lt fits1 in
+            let other = update_out m w d f w (s * w + x) (apart w s d x (λ e. ne (sym e)) lt) in
+            let outer = update_in once w d g w x lt (omega (fits1, length_update m w d f w)) in
+            rw (outer, mine, other,
+                bit_xor_cancel_right (get_or m (d * w + x) 0) (mul b (get_or m (s * w + x) 0))) refl)
+
+pub scale_twice : (m : List ℕ) (w d b : ℕ) → Bytes m → 0 < b → b < 256
+    → scale_row (scale_row m w d b) w d (inv b) ≡ m
+scale_twice m w d b hm pos hb =
+    let f : ℕ → ℕ = λ x. mul b (get_or m (d * w + x) 0) in
+    let once = scale_row m w d b in
+    let g : ℕ → ℕ = λ x. mul (inv b) (get_or once (d * w + x) 0) in
+    let len = length_update once w d g w ∙ length_update m w d f w in
+    same_entries (scale_row once w d (inv b)) m w d len
+        (λ p out. update_out once w d g w p out ∙ update_out m w d f w p out)
+        (λ x lt fits.
+            let fits1 : d * w + x < length m = omega (fits, len) in
+            let mine = update_in m w d f w x lt fits1 in
+            let outer = update_in once w d g w x lt (omega (fits1, length_update m w d f w)) in
+            let y = get_or m (d * w + x) 0 in
+            let back : mul (inv b) (mul b y) ≡ y =
+                mul_comm (inv b) (mul b y) ∙ ap (λ z. mul z (inv b)) (mul_comm b y) ∙ div_cancel y b (hm (d * w + x)) pos hb in
+            rw (outer, mine) back)
+
+-- Systems with the same solutions
+
+abbrev pub Equiv : List ℕ → List ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → Type 0
+Equiv a0 e0 a e rows w t = (c : List ℕ) → Bytes c
+    → (Solves a0 e0 c rows w t → Solves a e c rows w t) × (Solves a e c rows w t → Solves a0 e0 c rows w t)
+
+-- A matrix a of width w and symbols e of width t, with rows rows
+abbrev pub Shape : List ℕ → List ℕ → ℕ → ℕ → ℕ → Type 0
+Shape a e rows w t = (length a ≡ rows * w) × (length e ≡ rows * t) × Bytes a × Bytes e
+
+pub equiv_start : (a e : List ℕ) (rows w t : ℕ) → Equiv a e a e rows w t
+equiv_start a e rows w t c hc = (λ s. s, λ s. s)
+
+pub shape_add : (a e : List ℕ) (rows w t d s : ℕ) → Shape a e rows w t
+    → Shape (add_row a w d s) (add_row e t d s) rows w t
+shape_add a e rows w t d s sh =
+    (length_update a w d _ w ∙ sh.0, length_update e t d _ t ∙ sh.1,
+     bytes_update a w d _ w sh.2 (λ x. xor_small _ _ (sh.2 (d * w + x)) (sh.2 (s * w + x))),
+     bytes_update e t d _ t sh.3 (λ x. xor_small _ _ (sh.3 (d * t + x)) (sh.3 (s * t + x))))
+
+pub shape_scale : (a e : List ℕ) (rows w t d b : ℕ) → Shape a e rows w t
+    → Shape (scale_row a w d b) (scale_row e t d b) rows w t
+shape_scale a e rows w t d b sh =
+    (length_update a w d _ w ∙ sh.0, length_update e t d _ t ∙ sh.1,
+     bytes_update a w d _ w sh.2 (λ x. mul_small b _), bytes_update e t d _ t sh.3 (λ x. mul_small b _))
+
+pub shape_fma : (a e : List ℕ) (rows w t d s b : ℕ) → Shape a e rows w t
+    → Shape (fma_row a w d s b) (fma_row e t d s b) rows w t
+shape_fma a e rows w t d s b sh =
+    (length_update a w d _ w ∙ sh.0, length_update e t d _ t ∙ sh.1,
+     bytes_update a w d _ w sh.2 (λ x. xor_small _ _ (sh.2 (d * w + x)) (mul_small b _)),
+     bytes_update e t d _ t sh.3 (λ x. xor_small _ _ (sh.3 (d * t + x)) (mul_small b _)))
+
+pub equiv_add : (a0 e0 a e : List ℕ) (rows w t d s : ℕ) → d < rows → s < rows → d ≢ s → Shape a e rows w t
+    → Equiv a0 e0 a e rows w t → Equiv a0 e0 (add_row a w d s) (add_row e t d s) rows w t
+equiv_add a0 e0 a e rows w t d s hd hs ne sh eq c hc =
+    let sh2 = shape_add a e rows w t d s sh in
+    (λ s0. forward_add a e c rows w t d s hd hs sh.0 sh.1 sh.2 hc ((eq c hc).0 s0),
+     λ s1. (eq c hc).1 (rw (add_twice a w d s ne, add_twice e t d s ne) at
+        (forward_add (add_row a w d s) (add_row e t d s) c rows w t d s hd hs sh2.0 sh2.1 sh2.2 hc s1)))
+
+pub equiv_fma : (a0 e0 a e : List ℕ) (rows w t d s b : ℕ) → d < rows → s < rows → d ≢ s → b < 256
+    → Shape a e rows w t → Equiv a0 e0 a e rows w t → Equiv a0 e0 (fma_row a w d s b) (fma_row e t d s b) rows w t
+equiv_fma a0 e0 a e rows w t d s b hd hs ne hb sh eq c hc =
+    let sh2 = shape_fma a e rows w t d s b sh in
+    (λ s0. forward_fma a e c rows w t d s b hd hs hb sh.0 sh.1 sh.2 hc ((eq c hc).0 s0),
+     λ s1. (eq c hc).1 (rw (fma_twice a w d s b ne, fma_twice e t d s b ne) at
+        (forward_fma (fma_row a w d s b) (fma_row e t d s b) c rows w t d s b hd hs hb sh2.0 sh2.1 sh2.2 hc s1)))
+
+pub equiv_scale : (a0 e0 a e : List ℕ) (rows w t d b : ℕ) → d < rows → 0 < b → b < 256 → Shape a e rows w t
+    → Equiv a0 e0 a e rows w t → Equiv a0 e0 (scale_row a w d b) (scale_row e t d b) rows w t
+equiv_scale a0 e0 a e rows w t d b hd pos hb sh eq c hc =
+    let sh2 = shape_scale a e rows w t d b sh in
+    (λ s0. forward_scale a e c rows w t d b hd hb sh.0 sh.1 sh.2 hc ((eq c hc).0 s0),
+     λ s1. (eq c hc).1 (rw (scale_twice a w d b sh.2 pos hb, scale_twice e t d b sh.3 pos hb) at
+        (forward_scale (scale_row a w d b) (scale_row e t d b) c rows w t d (inv b) hd (inv_small b) sh2.0 sh2.1 sh2.2 hc
+            s1)))

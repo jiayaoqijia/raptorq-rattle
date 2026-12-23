@@ -1,0 +1,10 @@
+# Writes the test cases from the Rust crate raptorq. It needs Rust 1.85 or newer, since the crate uses edition 2024.
+[package]
+name = "oracle"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+raptorq = { version = "=2.0.2", default-features = false, features = ["std"] }

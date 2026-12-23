@@ -1,0 +1,95 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the end of the elimination looks like: each row is 0, or 1 in one column and 0 in the others. From such a
+-- matrix and its right side the answer is read off, and it is the one solution.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_xor, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌
+from native.List use get_or, length, length-append, get_or-append, get_or-append_right
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.raptorq.specs.Field use mul, mul_zero, mul_comm
+from Rattle.raptorq.specs.Algebra use Bytes, dot, Solves, Unit, Equiv, Shape, dot_unit, unit_fixes
+
+-- Row r of a matrix of width w is 0
+abbrev pub Zero : List ℕ → ℕ → ℕ → Type 0
+Zero a w r = (x : ℕ) → x < w → get_or a (r * w + x) 0 ≡ 0
+
+-- Row r is 0 when c is w, and is 1 in column c and 0 in the others when c is below w
+abbrev pub Class : List ℕ → ℕ → ℕ → ℕ → Type 0
+Class a w r c = ((c ≡ w) × Zero a w r) ⊎ ((c < w) × Unit a w r c)
+
+-- out solves A C = D, and every solution agrees with it
+abbrev pub Answer : List ℕ → List ℕ → ℕ → ℕ → ℕ → List ℕ → Type 0
+Answer a e rows w t out = (length out ≡ w * t) × Bytes out × Solves a e out rows w t
+    × ((c : List ℕ) → Bytes c → Solves a e c rows w t → (j k : ℕ) → j < w → k < t
+        → get_or c (j * t + k) 0 ≡ get_or out (j * t + k) 0)
+
+-- Column j has no row yet, or the row place[j] below r, which is 1 in column j alone
+abbrev pub PlaceOk : List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+PlaceOk a place rows w r j = (get_or place j 0 ≡ rows) ⊎ ((get_or place j 0 < r) × Unit a w (get_or place j 0) j)
+
+-- Row i is 0 on both sides, or is 1 in a column j whose row has the same right side
+abbrev pub RowDone : List ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+RowDone a e place rows w t i = (Zero a w i × ((k : ℕ) → k < t → get_or e (i * t + k) 0 ≡ 0))
+    ⊎ ((j : ℕ) × (j < w) × Unit a w i j × (get_or place j 0 < rows)
+        × ((k : ℕ) → k < t → get_or e (i * t + k) 0 ≡ get_or e (get_or place j 0 * t + k) 0))
+
+-- Entry (j, k) of out is that of row place[j] of the right side
+abbrev pub Copied : List ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → Type 0
+Copied e place out rows t col = (j k : ℕ) → j < col → k < t
+    → (get_or place j 0 < rows) × (get_or out (j * t + k) 0 ≡ get_or e (get_or place j 0 * t + k) 0)
+
+pub dot_zero : (a c : List ℕ) (w r t k n : ℕ) → Zero a w r → n ≤ w → dot a w r c t k n ≡ 0
+dot_zero a c w r t k zero z le = refl
+dot_zero a c w r t k (suc n) z le =
+    let rest = dot_zero a c w r t k n z (omega le) in
+    let entry = z n (omega le) in
+    let x = get_or c (n * t + k) 0 in
+    rw (rest, entry, mul_comm 0 x, mul_zero x) refl
+
+pub answer : (a e place out : List ℕ) (rows w t : ℕ)
+    → ((j : ℕ) → j < w → PlaceOk a place rows w rows j)
+    → ((i : ℕ) → i < rows → RowDone a e place rows w t i)
+    → length out ≡ w * t → Bytes out → Copied e place out rows t w
+    → Answer a e rows w t out
+answer a e place out rows w t places done len hb copied =
+    (len, hb,
+     λ i k hi hk.
+        elim (done i hi) [
+          inl z ↦ dot_zero a out w i t k w z.0 (omega) ∙ sym (z.1 k hk)
+        | inr u ↦
+            let j = u.0 in
+            let cp = copied j k u.1 hk in
+            let lt : ltb j w ≡ true = grind (u.1) in
+            let at : cond (ltb j w) (get_or out (j * t + k) 0) 0 ≡ get_or out (j * t + k) 0 = rw lt refl in
+            dot_unit a out w i j t k w (omega) u.2 hb ∙ at ∙ cp.1 ∙ sym (u.4 k hk)
+        ],
+     λ c hc sol j k hj hk.
+        let cp = copied j k hj hk in
+        let unit : Unit a w (get_or place j 0) j =
+            elim (places j hj) [ inl eq ↦ absurd (omega (eq, cp.0)) | inr p ↦ p.1 ] in
+        unit_fixes a e c rows w t (get_or place j 0) j k cp.0 hj hk unit hc sol ∙ sym cp.1)
+
+-- An answer for the system that the elimination ended with is one for the system that it started from
+pub answer_back : (a0 e0 a e out : List ℕ) (rows w t : ℕ) → Equiv a0 e0 a e rows w t → Answer a e rows w t out
+    → Answer a0 e0 rows w t out
+answer_back a0 e0 a e out rows w t eq ans =
+    (ans.0, ans.1, (eq out ans.1).1 ans.2, λ c hc sol. ans.3 c hc ((eq c hc).0 sol))
+
+pub equiv_trans : (a0 e0 a1 e1 a2 e2 : List ℕ) (rows w t : ℕ) → Equiv a0 e0 a1 e1 rows w t
+    → Equiv a1 e1 a2 e2 rows w t → Equiv a0 e0 a2 e2 rows w t
+equiv_trans a0 e0 a1 e1 a2 e2 rows w t one two c hc =
+    (λ s. (two c hc).0 ((one c hc).0 s), λ s. (one c hc).1 ((two c hc).1 s))
+
+pub bytes_push : (l : List ℕ) (x : ℕ) → Bytes l → x < 256 → Bytes (l ++ [ x ])
+bytes_push l x hl hx p =
+    let cases : (p < length l) ⊎ (length l ≤ p) = omega in
+    elim cases [
+      inl lt ↦ rw (get_or-append l [ x ] 0 p lt) (hl p)
+    | inr ge ↦
+        rw (get_or-append_right l [ x ] 0 p ge)
+          (let cs : (p - length l ≡ 0) ⊎ (0 < p - length l) = omega in
+           elim cs [ inl z ↦ rw z hx | inr pz ↦ grind (pz) ])
+    ]

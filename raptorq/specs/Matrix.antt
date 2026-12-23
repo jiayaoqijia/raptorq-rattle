@@ -1,0 +1,152 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lists made entry by entry, matrices kept row by row, and the HDPC rows of MT * GAMMA by Horner's rule.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_xor, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌
+from native.List use get_or, length, length-append, get_or-append, get_or-append_right
+from native.Nat use mul-le-mul_right, div-add-mod
+from native.Bits use bit_xor-zero, zero-bit_xor, bit_xor_assoc
+from native.List use get_or-eq_default
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.raptorq.specs.Twice use twice
+from Rattle.raptorq.specs.Field use mul, power, mul_small, mul_one, power_zero, mul_step, twice_linear, nonzero
+from Rattle.raptorq.specs.Algebra use Bytes, xor_small
+from Rattle.raptorq.specs.Rfc use tabulate, matrix, mt, hdpc_sum, hdpc_entry, ind, s_of, h_of, rand, parity
+
+pub tabulate_length : (n : ℕ) (f : ℕ → ℕ) → length (tabulate n f) ≡ n
+tabulate_length zero f = refl
+tabulate_length (suc n) f = length-append (tabulate n f) [ f n ] ∙ omega (tabulate_length n f)
+
+pub tabulate_at : (n : ℕ) (f : ℕ → ℕ) (p : ℕ) → p < n → get_or (tabulate n f) p 0 ≡ f p
+tabulate_at zero f p lt = absurd (omega lt)
+tabulate_at (suc n) f p lt =
+    let cases : (p < n) ⊎ (p ≡ n) = omega lt in
+    elim cases [
+      inl b ↦ get_or-append (tabulate n f) [ f n ] 0 p (rw (tabulate_length n f) b) ∙ tabulate_at n f p b
+    | inr is ↦
+        let z : p - length (tabulate n f) ≡ 0 = omega (is, tabulate_length n f) in
+        get_or-append_right (tabulate n f) [ f n ] 0 p (omega (is, tabulate_length n f))
+          ∙ ap (λ q. get_or [ f n ] q 0) z ∙ ap f (sym is)
+    ]
+
+pub tabulate_next : (n m : ℕ) (f : ℕ → ℕ) → m ≡ n + 1 → tabulate m f ≡ tabulate n f ++ [ f n ]
+tabulate_next n m f e = let s : m ≡ suc n = omega e in ap (λ q. tabulate q f) s
+
+-- Position i * w + j of a row-by-row matrix, with j < w
+pub below_row : (s t n : ℕ) → s < t → s * n + n ≤ t * n
+below_row s t n less =
+    let one : suc s * n ≤ t * n = mul-le-mul_right n less in
+    omega only (one)
+
+pub split : (i j w : ℕ) → j < w → ((i * w + j) / w ≡ i) × ((i * w + j) % w ≡ j)
+split i j w lt =
+    let q = (i * w + j) / w in
+    let m = (i * w + j) % w in
+    let whole : w * q + m ≡ i * w + j = div-add-mod (i * w + j) w in
+    let small : m < w = grind (lt) in
+    let comm : w * q ≡ q * w = omega in
+    let cases : (q ≡ i) ⊎ (q < i) ⊎ (i < q) = omega in
+    elim cases [
+      inl is ↦ (is, omega (whole, comm, ap (λ x. x * w) is))
+    | inr (inl less) ↦ absurd (omega (below_row q i w less, whole, comm, small))
+    | inr (inr less) ↦ absurd (omega (below_row i q w less, whole, comm, lt))
+    ]
+
+pub matrix_at : (rows w : ℕ) (f : ℕ → ℕ → ℕ) (i j : ℕ) → i < rows → j < w
+    → get_or (matrix rows w f) (i * w + j) 0 ≡ f i j
+matrix_at rows w f i j hi hj =
+    let sp = split i j w hj in
+    let inside : i * w + j < rows * w = omega (below_row i rows w hi, hj) in
+    tabulate_at (rows * w) (λ p. f (p / w) (p % w)) (i * w + j) inside ∙ rw (sp.0, sp.1) refl
+
+pub matrix_length : (rows w : ℕ) (f : ℕ → ℕ → ℕ) → length (matrix rows w f) ≡ rows * w
+matrix_length rows w f = tabulate_length (rows * w) (λ p. f (p / w) (p % w))
+
+-- Bytes of a matrix whose entries are bytes
+pub matrix_bytes : (rows w : ℕ) (f : ℕ → ℕ → ℕ) → ((i j : ℕ) → f i j < 256) → Bytes (matrix rows w f)
+matrix_bytes rows w f hf p =
+    let cases : (p < rows * w) ⊎ (rows * w ≤ p) = omega in
+    elim cases [
+      inl lt ↦ rw (tabulate_at (rows * w) (λ q. f (q / w) (q % w)) p lt) (hf (p / w) (p % w))
+    | inr ge ↦ rw (get_or-eq_default (matrix rows w f) 0 {n = p} (omega (ge, matrix_length rows w f))) (omega)
+    ]
+
+-- Horner's rule for the HDPC rows
+pub hdpc_small : (kp r j n : ℕ) → hdpc_sum kp r j n < 256
+hdpc_small kp r j zero = omega
+hdpc_small kp r j (suc n) =
+    xor_small (hdpc_sum kp r j n) (mul (mt kp r (j + n)) (power n)) (hdpc_small kp r j n) (mul_small (mt kp r (j + n)) (power n))
+
+pub mt_small : (kp r j : ℕ) → mt kp r j < 256
+mt_small kp r j = grind ((nonzero r).1)
+
+pub hdpc_step : (kp r j n : ℕ) → hdpc_sum kp r j (suc n) ≡ bit_xor (mt kp r j) (twice (hdpc_sum kp r (j + 1) n))
+hdpc_step kp r j zero =
+    let j0 : j + 0 ≡ j = omega in
+    let one : mul (mt kp r (j + 0)) (power 0) ≡ mt kp r j =
+        rw (power_zero, j0) (mul_one (mt kp r j) (mt_small kp r j)) in
+    zero-bit_xor _ ∙ one ∙ sym (bit_xor-zero (mt kp r j))
+hdpc_step kp r j (suc n) =
+    let ih = hdpc_step kp r j n in
+    let m = mt kp r (j + suc n) in
+    let same : mt kp r (j + 1 + n) ≡ m = ap (mt kp r) (omega) in
+    let pw : power (suc n) ≡ power (n + 1) = ap power (omega) in
+    let st : mul m (power (suc n)) ≡ twice (mul m (power n)) =
+        ap (mul m) pw ∙ mul_step m n (mt_small kp r (j + suc n)) in
+    let sv = hdpc_sum kp r (j + 1) n in
+    let lin : twice (bit_xor sv (mul m (power n))) ≡ bit_xor (twice sv) (twice (mul m (power n))) =
+        twice_linear sv (mul m (power n)) (hdpc_small kp r (j + 1) n) (mul_small m (power n)) in
+    let left : hdpc_sum kp r j (suc (suc n)) ≡ bit_xor (bit_xor (mt kp r j) (twice sv)) (twice (mul m (power n))) =
+        rw (ih, st) refl in
+    let right : bit_xor (mt kp r j) (twice (hdpc_sum kp r (j + 1) (suc n)))
+        ≡ bit_xor (mt kp r j) (bit_xor (twice sv) (twice (mul m (power n)))) =
+        rw (same, lin) refl in
+    left ∙ bit_xor_assoc _ _ _ ∙ sym right
+
+-- One step of Horner's rule, as `hdpc_row` takes it
+pub hdpc_last : (kp r s ks : ℕ) → s ≡ s_of kp → ks ≡ kp + s → 1 ≤ ks
+    → hdpc_sum kp r (ks - 1) (ks - (ks - 1)) ≡ power r
+hdpc_last kp r s ks hs hk pos =
+    let one : ks - (ks - 1) ≡ suc 0 = omega pos in
+    let top : eqb (ks - 1 + 1) (kp + s_of kp) ≡ true = grind (hs, hk, pos) in
+    let at_top : mt kp r (ks - 1) ≡ power r = rw top refl in
+    ap (hdpc_sum kp r (ks - 1)) one ∙ hdpc_step kp r (ks - 1) 0 ∙ rw at_top (bit_xor-zero (power r))
+
+pub horner_entry : (kp r j h s ks m6 m7 g1 : ℕ) → h ≡ h_of kp → s ≡ s_of kp → ks ≡ kp + s → j + 1 < ks
+    → m6 ≡ ind (eqb r (rand (j + 1) 6 h)) → m7 ≡ ind (eqb r ((rand (j + 1) 6 h + rand (j + 1) 7 (h - 1) + 1) % h))
+    → g1 ≡ hdpc_sum kp r (j + 1) (ks - (j + 1)) → bit_xor (bit_xor m6 m7) (twice g1) ≡ hdpc_sum kp r j (ks - j)
+horner_entry kp r j h s ks m6 m7 g1 hh hs hk lt e6 e7 eg =
+    let ne : eqb (j + 1) (kp + s_of kp) ≡ false = grind (hs, hk, lt) in
+    let mtj : mt kp r j ≡ bit_xor m6 m7 = rw (ne, e6, e7, hh) refl in
+    let n : ks - j ≡ suc (ks - (j + 1)) = omega lt in
+    rw (eg, ← mtj) (sym (hdpc_step kp r j (ks - (j + 1))) ∙ ap (hdpc_sum kp r j) (sym n))
+
+pub hdpc_entry_lt : (kp r j s ks : ℕ) → s ≡ s_of kp → ks ≡ kp + s → j < ks
+    → hdpc_entry kp r j ≡ hdpc_sum kp r j (ks - j)
+hdpc_entry_lt kp r j s ks hs hk lt =
+    let t : ltb j (kp + s_of kp) ≡ true = grind (hs, hk, lt) in
+    rw (t, ← hs, ← hk) refl
+
+pub hdpc_entry_ge : (kp r j s ks : ℕ) → s ≡ s_of kp → ks ≡ kp + s → ks ≤ j
+    → hdpc_entry kp r j ≡ ind (eqb (j - ks) r)
+hdpc_entry_ge kp r j s ks hs hk ge =
+    let t : ltb j (kp + s_of kp) ≡ false = grind (hs, hk, ge) in
+    rw (t, ← hs, ← hk) refl
+
+-- A step of toggling the entries of an LT row
+pub parity_step : (pp r_old r_new q y : ℕ) (rest : List ℕ) → pp ≡ bit_xor r_old (parity y (q ∷ rest))
+    → r_new ≡ bit_xor r_old (ind (eqb q y)) → pp ≡ bit_xor r_new (parity y rest)
+parity_step pp r_old r_new q y rest h1 h2 = rw h2 (h1 ∙ sym (bit_xor_assoc r_old (ind (eqb q y)) (parity y rest)))
+
+pub ind_other : (r q y : ℕ) → q ≢ y → r ≡ bit_xor r (ind (eqb q y))
+ind_other r q y ne =
+    let z : ind (eqb q y) ≡ 0 = grind (ne) in
+    rw z (sym (bit_xor-zero r))
+
+pub ind_same : (r q y : ℕ) → q ≡ y → bit_xor r 1 ≡ bit_xor r (ind (eqb q y))
+ind_same r q y e =
+    let o : ind (eqb q y) ≡ 1 = grind (e) in
+    rw o refl

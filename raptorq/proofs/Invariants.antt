@@ -1,0 +1,236 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, false, true, leb, ltb, ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_or
+from Rattle.raptorq.specs.Tables use k_primes, degrees
+from Rattle.raptorq.crate.given use params-row_of-given, params-deg-given, params-skip-given, params-enc_indices-given
+from Rattle.raptorq.specs use skip, lt_walk, pi_walk, update, mul
+from Rattle.raptorq.crate.given use solve-class_of-given, solve-row_zero-given, solve-same_row-given,
+    solve-finish-given, solve-solve-given
+from Rattle.raptorq.specs use Shape, Equiv, PlaceOk, RowDone, Copied, Bytes
+from RattleGenerated.Prelude use cond, eqb, ◌⊎◌
+from Rattle.raptorq.crate.given use matrix-zeros-given, matrix-hdpc_row-given, matrix-lt_row-given,
+    matrix-system_row-given, matrix-system-given
+from Rattle.raptorq.specs use hdpc_sum, parity, enc_indices, ldpc_entry, hdpc_entry, system_entry, tabulate
+from RattleGenerated.Prelude use drop, ◌/◌, ◌%◌
+from Rattle.raptorq.crate.given use block-ids-given, block-symbol-given, block-first_seen-given,
+    block-decoder_ids-given, block-source_symbol-given, block-decode-given
+from Rattle.raptorq.specs use range, sum_rows, enc, isi_of, k_prime_of
+from Rattle.raptorq.crate.given use block-all_small-given
+from Rattle.raptorq.crate.given use base-kl-given, base-impl-ObjectTransmissionInformation-generate_encoding_parameters-given
+from Rattle.raptorq.crate.given use rows-products-given, rows-add_row-given, rows-scale_row-given, rows-fma_row-given
+from RattleGenerated.Prelude use bit_xor, ◌*◌, length
+from RattleGenerated.Prelude use ◌++◌, ◌∷◌, []
+
+abbrev pub params-row_of {𝓁} : params-row_of-given {𝓁, _}
+params-row_of = record {
+  loop-i = λ now. (j : ℕ) → j < now.i → leb now.k (get_or k_primes j 0) ≡ false;
+}
+
+abbrev pub params-deg {𝓁} : params-deg-given {𝓁, _}
+params-deg = record {
+  loop-d = λ now. (now.d ≤ 30) × ((j : ℕ) → j < now.d → ltb now.v (get_or degrees j 0) ≡ false);
+}
+
+abbrev pub params-skip {𝓁} : params-skip-given {𝓁, _}
+params-skip = record {
+  loop-n = λ now. (now.b < now.p1) × (now.n ≤ now.p1) ×
+    (skip now.p1 now.b1 now.a1 now.p now.p1 ≡ skip (now.p1 - now.n) now.b now.a1 now.p now.p1);
+}
+
+abbrev pub params-enc_indices {𝓁} : params-enc_indices-given {𝓁, _}
+params-enc_indices = record {
+  loop-n = λ now. (1 ≤ now.n) × (now.lt < now.w) ×
+    (now.out ++ lt_walk (now.d - now.n) now.lt now.a now.w ≡ now.b ∷ lt_walk (now.d - 1) now.b now.a now.w);
+  loop-m = λ now. (1 ≤ now.m) × (now.pi < now.prm.now.p1) ×
+    (now.out ++ pi_walk (now.d1 - now.m) now.pi now.a1 now.prm.now.p now.prm.now.p1 now.w ≡
+      (now.b ∷ lt_walk (now.d - 1) now.b now.a now.w) ++
+        ((now.w + skip now.prm.now.p1 now.b1 now.a1 now.prm.now.p now.prm.now.p1) ∷
+          pi_walk (now.d1 - 1) (skip now.prm.now.p1 now.b1 now.a1 now.prm.now.p now.prm.now.p1) now.a1 now.prm.now.p now.prm.now.p1 now.w));
+}
+
+abbrev pub rows-products {𝓁} : rows-products-given {𝓁, _}
+rows-products = record {
+  loop-x = λ now. (now.x ≤ 256) × (length now.out ≡ now.x) × ((y : ℕ) → y < now.x → get_or now.out y 0 ≡ mul now.b y);
+}
+
+abbrev pub rows-add_row {𝓁} : rows-add_row-given {𝓁, _}
+rows-add_row = record {
+  loop-x = λ now. (now.x ≤ now.w) × (now.m.old ≡ update now.args.m.old now.w now.d
+    (λ y. bit_xor (get_or now.args.m.old (now.d * now.w + y) 0) (get_or now.args.m.old (now.s * now.w + y) 0)) now.x);
+}
+
+abbrev pub rows-scale_row {𝓁} : rows-scale_row-given {𝓁, _}
+rows-scale_row = record {
+  loop-x = λ now. (now.x ≤ now.w) × (now.m.old ≡ update now.args.m.old now.w now.d
+    (λ y. mul now.b (get_or now.args.m.old (now.d * now.w + y) 0)) now.x);
+}
+
+abbrev pub rows-fma_row {𝓁} : rows-fma_row-given {𝓁, _}
+rows-fma_row = record {
+  loop-x = λ now. (now.x ≤ now.w) × (now.m.old ≡ update now.args.m.old now.w now.d
+    (λ y. bit_xor (get_or now.args.m.old (now.d * now.w + y) 0) (mul now.b (get_or now.args.m.old (now.s * now.w + y) 0)))
+      now.x);
+}
+
+abbrev pub solve-class_of {𝓁} : solve-class_of-given {𝓁, _}
+solve-class_of = record {
+  loop-x = λ now. (now.x ≤ now.w) × ((now.col ≡ now.w) ⊎ (now.col < now.x))
+    × ((y : ℕ) → y < now.x → get_or now.a.now (now.r * now.w + y) 0 ≡ cond (eqb y now.col) 1 0);
+}
+
+abbrev pub solve-row_zero {𝓁} : solve-row_zero-given {𝓁, _}
+solve-row_zero = record {
+  loop-k = λ now. (now.k ≤ now.t) × ((y : ℕ) → y < now.k → get_or now.e.now (now.r * now.t + y) 0 ≡ 0);
+}
+
+abbrev pub solve-same_row {𝓁} : solve-same_row-given {𝓁, _}
+solve-same_row = record {
+  loop-k = λ now. (now.k ≤ now.t)
+    × ((y : ℕ) → y < now.k → get_or now.e.now (now.r * now.t + y) 0 ≡ get_or now.e.now (now.q * now.t + y) 0);
+}
+
+abbrev pub solve-finish {𝓁} : solve-finish-given {𝓁, _}
+solve-finish = record {
+  loop-j = λ now. (now.j ≤ now.w) × (length now.place ≡ now.j)
+    × ((y : ℕ) → y < now.j → get_or now.place y 0 ≡ now.rows);
+  loop-r = λ now. (now.r ≤ now.rows) × (length now.place ≡ now.w)
+    × ((y : ℕ) → y < now.w → PlaceOk now.a.now now.place now.rows now.w now.r y)
+    × ((i : ℕ) → i < now.r → RowDone now.a.now now.e.now now.place now.rows now.w now.t i);
+  loop-col = λ now. (now.col ≤ now.w) × (length now.place ≡ now.w)
+    × ((y : ℕ) → y < now.w → PlaceOk now.a.now now.place now.rows now.w now.rows y)
+    × ((i : ℕ) → i < now.rows → RowDone now.a.now now.e.now now.place now.rows now.w now.t i)
+    × (length now.out ≡ now.col * now.t) × Bytes now.out × Copied now.e.now now.place now.out now.rows now.t now.col;
+  loop-k = λ now. (now.col < now.w) × (length now.place ≡ now.w)
+    × ((y : ℕ) → y < now.w → PlaceOk now.a.now now.place now.rows now.w now.rows y)
+    × ((i : ℕ) → i < now.rows → RowDone now.a.now now.e.now now.place now.rows now.w now.t i)
+    × (now.k ≤ now.t) × (length now.out ≡ now.col * now.t + now.k) × Bytes now.out
+    × Copied now.e.now now.place now.out now.rows now.t now.col
+    × (get_or now.place now.col 0 ≡ now.p) × (now.p < now.rows) × (now.pb ≡ now.p * now.t)
+    × ((y : ℕ) → y < now.k → get_or now.out (now.col * now.t + y) 0 ≡ get_or now.e.now (now.p * now.t + y) 0);
+}
+
+abbrev pub solve-solve {𝓁} : solve-solve-given {𝓁, _}
+solve-solve = record {
+  plan = λ now. Shape now.a now.e now.rows now.w now.t × Equiv now.args.a now.args.e now.a now.e now.rows now.w now.t;
+  loop-i = λ now. Shape now.a now.e now.rows now.w now.t
+    × Equiv now.args.a now.args.e now.a now.e now.rows now.w now.t;
+}
+
+abbrev pub matrix-zeros {𝓁} : matrix-zeros-given {𝓁, _}
+matrix-zeros = record {
+  loop-z = λ now. (now.z ≤ now.n) × (length now.out ≡ now.z) × ((y : ℕ) → get_or now.out y 0 ≡ 0);
+}
+
+abbrev pub matrix-hdpc_row {𝓁} : matrix-hdpc_row-given {𝓁, _}
+matrix-hdpc_row = record {
+  loop-j = λ now. (now.ks ≡ now.prm.now.k_prime + now.prm.now.s) × (now.h ≡ now.prm.now.h) × (now.j < now.ks)
+    × (length now.g ≡ now.ks)
+    × ((y : ℕ) → now.j ≤ y → y < now.ks → get_or now.g y 0 ≡ hdpc_sum now.prm.now.k_prime now.r y (now.ks - y));
+}
+
+abbrev pub matrix-lt_row {𝓁} : matrix-lt_row-given {𝓁, _}
+matrix-lt_row = record {
+  loop-n = λ now. (now.idx ≡ enc_indices now.prm.now.k_prime now.x) × (now.l ≡ now.prm.now.l)
+    × (now.n ≤ length now.idx) × (length now.row ≡ now.l)
+    × ((y : ℕ) → y < now.l → parity y now.idx ≡ bit_xor (get_or now.row y 0) (parity y (drop now.n now.idx)));
+}
+
+abbrev pub matrix-system_row {𝓁} : matrix-system_row-given {𝓁, _}
+matrix-system_row = record {
+  loop-c = λ now. (now.l ≡ now.prm.now.l) × (now.c ≤ now.l) × (length now.row ≡ now.c)
+    × ((y : ℕ) → y < now.c → get_or now.row y 0 ≡ ldpc_entry now.prm.now.k_prime now.i y);
+  loop-j = λ now. (now.l ≡ now.prm.now.l) × (now.ks ≡ now.prm.now.k_prime + now.prm.now.s)
+    × (now.r ≡ now.i - now.s) × (now.s ≡ now.prm.now.s) × (now.j ≤ now.l) × (length now.row ≡ now.j)
+    × (length now.g ≡ now.ks)
+    × ((y : ℕ) → y < now.ks → get_or now.g y 0 ≡ hdpc_sum now.prm.now.k_prime now.r y (now.ks - y))
+    × ((y : ℕ) → y < now.j → get_or now.row y 0 ≡ hdpc_entry now.prm.now.k_prime now.r y);
+}
+
+abbrev pub matrix-system {𝓁} : matrix-system-given {𝓁, _}
+matrix-system = record {
+  loop-i = λ now. (now.l ≡ now.prm.now.l) × (now.rows ≡ now.prm.now.s + now.prm.now.h + length now.isis.now)
+    × (now.i ≤ now.rows)
+    × (now.out ≡ tabulate (now.i * now.l) (λ p. system_entry now.prm.now.k_prime now.isis.now (p / now.l) (p % now.l)));
+  loop-j = λ now. (now.l ≡ now.prm.now.l) × (now.rows ≡ now.prm.now.s + now.prm.now.h + length now.isis.now)
+    × (now.i < now.rows) × (now.j ≤ now.l) × (length now.row ≡ now.l)
+    × ((y : ℕ) → y < now.l → get_or now.row y 0 ≡ system_entry now.prm.now.k_prime now.isis.now now.i y)
+    × (now.out ≡ tabulate (now.i * now.l + now.j)
+        (λ p. system_entry now.prm.now.k_prime now.isis.now (p / now.l) (p % now.l)));
+}
+
+abbrev pub block-ids {𝓁} : block-ids-given {𝓁, _}
+block-ids = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.out ≡ range now.i);
+}
+
+abbrev pub block-symbol {𝓁} : block-symbol-given {𝓁, _}
+block-symbol = record {
+  loop-n = λ now. (now.idx ≡ enc_indices now.prm.now.k_prime now.x) × (now.l ≡ now.prm.now.l)
+    × (now.n ≤ length now.idx) × (length now.out ≡ now.t)
+    × ((y : ℕ) → y < now.t
+        → enc now.prm.now.k_prime now.c.now now.t now.x y
+            ≡ bit_xor (get_or now.out y 0) (sum_rows now.c.now now.t (drop now.n now.idx) y));
+  loop-b = λ now. (now.idx ≡ enc_indices now.prm.now.k_prime now.x) × (now.l ≡ now.prm.now.l)
+    × (now.n < length now.idx) × (now.q < now.l) × (now.base ≡ now.q * now.t) × (now.b ≤ now.t)
+    × (length now.out ≡ now.t) × (length now.out-initial ≡ now.t)
+    × ((y : ℕ) → y < now.t
+        → enc now.prm.now.k_prime now.c.now now.t now.x y
+            ≡ bit_xor (get_or now.out-initial y 0) (sum_rows now.c.now now.t (drop now.n now.idx) y))
+    × ((y : ℕ) → y < now.b → get_or now.out y 0 ≡ bit_xor (get_or now.out-initial y 0) (get_or now.c.now (now.q * now.t + y) 0))
+    × ((y : ℕ) → now.b ≤ y → get_or now.out y 0 ≡ get_or now.out-initial y 0);
+}
+
+abbrev pub block-first_seen {𝓁} : block-first_seen-given {𝓁, _}
+block-first_seen = record {
+  loop-m = λ now. (now.n ≡ length now.esis.now) × (now.m ≤ now.n) × (length now.got ≡ now.k)
+    × ((i : ℕ) → i < now.k → (get_or now.got i 0 ≡ now.n)
+        ⊎ ((get_or now.got i 0 < now.m) × (get_or now.esis.now (get_or now.got i 0) 0 ≡ i)))
+    × ((i y : ℕ) → i < now.k → y < now.m → get_or now.esis.now y 0 ≡ i → get_or now.got i 0 < now.m);
+}
+
+abbrev pub block-decoder_ids {𝓁} : block-decoder_ids-given {𝓁, _}
+block-decoder_ids = record {
+  loop-x = λ now. (now.kp ≡ now.prm.now.k_prime) × (now.k ≤ now.x) × (now.x ≤ now.kp) × (length now.out ≡ now.x - now.k)
+    × ((y : ℕ) → y < now.x - now.k → get_or now.out y 0 ≡ now.k + y);
+  loop-m = λ now. (now.kp ≡ now.prm.now.k_prime) × (now.m ≤ length now.esis.now)
+    × (length now.out ≡ (now.kp - now.k) + now.m)
+    × ((y : ℕ) → y < now.kp - now.k → get_or now.out y 0 ≡ now.k + y)
+    × ((y : ℕ) → y < now.m → get_or now.out (now.kp - now.k + y) 0 ≡ isi_of now.k (get_or now.esis.now y 0));
+}
+
+abbrev pub block-source_symbol {𝓁} : block-source_symbol-given {𝓁, _}
+block-source_symbol = record {
+  loop-b = λ now. (now.base ≡ now.g * now.t) × (now.b ≤ now.t) × (length now.out ≡ now.b)
+    × ((y : ℕ) → y < now.b → get_or now.out y 0 ≡ get_or now.datas.now (now.base + y) 0);
+}
+
+abbrev pub block-decode {𝓁} : block-decode-given {𝓁, _}
+block-decode = record {
+  loop-i = λ now. (now.i ≤ now.ku) × (now.missing ≡ false → (y : ℕ) → y < now.i → get_or now.got y 0 < now.n)
+    × (now.missing ≡ true → (y : ℕ) × (y < now.i) × (now.n ≤ get_or now.got y 0));
+  loop-r = λ now. (now.r ≤ now.ku) × (length now.out ≡ now.r * now.t)
+    × ((y b : ℕ) → y < now.r → b < now.t → get_or now.out (y * now.t + b) 0
+        ≡ cond (ltb (get_or now.got y 0) now.n) (get_or now.datas.now (get_or now.got y 0 * now.t + b) 0)
+            (enc now.prm.k_prime now.cc now.t y b));
+}
+
+abbrev pub base-kl {𝓁} : base-kl-given {𝓁, _}
+base-kl = record {
+  loop-i = λ now. now.i ≤ 477;
+}
+
+abbrev pub base-impl-ObjectTransmissionInformation-generate_encoding_parameters {𝓁}
+    : base-impl-ObjectTransmissionInformation-generate_encoding_parameters-given {𝓁, _}
+base-impl-ObjectTransmissionInformation-generate_encoding_parameters = record {
+  loop-i = λ now. 1 ≤ now.i;
+}
+
+abbrev pub block-all_small {𝓁} : block-all_small-given {𝓁, _}
+block-all_small = record {
+  loop-m = λ now. (y : ℕ) → y < now.m → get_or now.esis.now y 0 < 16777216;
+}

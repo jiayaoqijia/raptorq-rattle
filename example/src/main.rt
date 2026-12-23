@@ -1,0 +1,38 @@
+// Copyright 2026 The raptorq-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Sends a message as packets, loses a third of them on the way, and gets the message back from the rest.
+#![targets("x86_64-linux")]
+
+use raptorq::{Decoder, EncodingPacket, Encoder};
+
+#[unconfined]
+fn main() {
+    let mut message: Vec<u8> = Vec::new();
+    let line: &[u8] = b"RaptorQ turns a message into as many packets as you like; any few more than the message itself bring it back. ";
+    let mut i = 0;
+    while i < 20 {
+        message.extend_from_bytes(line);
+        i += 1;
+    }
+    let encoder = Encoder::with_defaults(&message, 128);
+    let config = encoder.get_config();
+    let packets = encoder.get_encoded_packets(15);
+    println!("{} bytes in symbols of {} bytes: {} packets, with 15 repair packets a block", message.len(),
+        config.symbol_size(), packets.len());
+    let mut decoder = Decoder::new(config);
+    let mut n: usize = 0;
+    while n < packets.len() {
+        if n % 3 != 1 {
+            let wire = packets[n].serialize();
+            let packet = EncodingPacket::deserialize(&wire);
+            if let Some(back) = decoder.decode(packet) {
+                println!("back after {} packets, {} of them lost: {}", n + 1, (n + 2) / 3,
+                    if back == message { "the same message" } else { "a different message" });
+                return;
+            }
+        }
+        n += 1;
+    }
+    println!("not enough packets arrived");
+}

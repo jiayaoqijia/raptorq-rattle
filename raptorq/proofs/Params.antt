@@ -1,0 +1,222 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Params ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, ◌%◌, ◌/◌, List, inl, inr, ◌⊎◌, false, true, leb, ltb, ℕ, refl, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_or, get_elem?
+from std.Path use ap, sym, ◌∙◌
+from std.List use append_assoc, append-nil
+from native.Nat use mod-lt
+from Rattle.raptorq.specs.Rfc use skip, lt_walk, pi_walk
+from RattleGenerated.Prelude use ◌++◌, ◌∷◌, []
+from Prim.Native.Nat use suc
+from Rattle.raptorq.specs.Tables use k_primes, degrees, js, ss, hs, ws, p1s
+from Rattle.raptorq.specs.Rfc use row_of
+from Rattle.raptorq.specs.Params use find_first_at, last_k_prime, k_primes_length, valid_row, Valid, Facts, new_facts,
+    last_degree, degrees_length
+from Rattle.raptorq.specs.Rfc use find_first
+from Rattle.raptorq.crate.proofs.Tables use elem, same_k, same_degrees, same_j, same_s, same_h, same_w, same_p1,
+    same_v0, same_v1, same_v2, same_v3
+use Rattle.raptorq.crate.contracts as ct
+from Rattle.raptorq.crate.needs use params-row_of-returns-then-k-goal, params-row_of-returns-goal,
+    params-row_of-loop-i-preserved-goal, params-rand-returns-goal, params-deg-returns-goal, params-deg-loop-d-preserved-goal,
+    params-deg-cast-d-goal, params-impl-Params-new-in_bounds-value-goal, params-impl-Params-new-overflow_add-l-goal,
+    params-impl-Params-new-overflow_add-l-2-goal, params-impl-Params-new-overflow_sub-result-goal,
+    params-impl-Params-new-overflow_sub-result-2-goal, params-impl-Params-new-invariant_of-result-goal,
+    params-impl-Params-new-returns-goal, params-enc_indices-loop-n-preserved-goal, params-enc_indices-loop-m-init-goal,
+    params-enc_indices-loop-m-preserved-goal, params-enc_indices-returns-goal
+from Rattle.raptorq.specs.Params use row_small
+
+pub params-row_of-loop-i-preserved {𝓁} : params-row_of-loop-i-preserved-goal {𝓁}
+params-row_of-loop-i-preserved known j lt =
+    let e = elem (ct.tables-K_PRIME-value {𝓁}) known.loop-i.i known.element-value.value known.element-value.is in
+    let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega (lt, known.i.is) in
+    elim cases [
+      inl b ↦ known.loop-i.invariant j b
+    | inr s ↦ grind only (s, e, same_k {𝓁}, known.if-k.is)
+    ]
+
+pub params-row_of-returns-then-k {𝓁} : params-row_of-returns-then-k-goal {𝓁}
+params-row_of-returns-then-k known =
+    let e = elem (ct.tables-K_PRIME-value {𝓁}) known.loop-i.i known.element-value.value known.element-value.is in
+    let hit : leb known.args.k (get_or k_primes known.loop-i.i 0) ≡ true = grind only (e, same_k {𝓁}, known.if-k.is) in
+    sym (find_first_at (λ x. leb known.args.k x) k_primes known.loop-i.i (omega (k_primes_length, known.loop-i-test.is))
+        hit known.loop-i.invariant)
+
+pub params-row_of-returns {𝓁} : params-row_of-returns-goal {𝓁}
+params-row_of-returns known =
+    let hit : leb known.args.k (get_or k_primes 476 0) ≡ true = grind only (last_k_prime, known.requires) in
+    sym (find_first_at (λ x. leb known.args.k x) k_primes 476 (omega k_primes_length) hit
+        (λ j lt. known.loop-i.invariant j (omega (lt, known.loop-i-test.is))))
+
+pub params-rand-returns {𝓁} : params-rand-returns-goal {𝓁}
+params-rand-returns known =
+    let e0 = elem (ct.tables-V0-value {𝓁}) known.x0.result known.element-value.value known.element-value.is in
+    let e1 = elem (ct.tables-V1-value {𝓁}) known.x1.result known.element-value-2.value known.element-value-2.is in
+    let e2 = elem (ct.tables-V2-value {𝓁}) known.x2.result known.element-value-3.value known.element-value-3.is in
+    let e3 = elem (ct.tables-V3-value {𝓁}) known.x3.result known.element-value-4.value known.element-value-4.is in
+    let i0 : known.x0.result ≡ (known.args.y + known.args.i) % 256 = omega (known.x0.is) in
+    let i1 : known.x1.result ≡ (known.args.y / 256 + known.args.i) % 256 = omega (known.x1.is) in
+    let i2 : known.x2.result ≡ (known.args.y / 65536 + known.args.i) % 256 = omega (known.x2.is) in
+    let i3 : known.x3.result ≡ (known.args.y / 16777216 + known.args.i) % 256 = omega (known.x3.is) in
+    rw (e0.0, e1.0, e2.0, e3.0, same_v0 {𝓁}, same_v1 {𝓁}, same_v2 {𝓁}, same_v3 {𝓁}, i0, i1, i2, i3) refl
+
+pub params-deg-loop-d-preserved {𝓁} : params-deg-loop-d-preserved-goal {𝓁}
+params-deg-loop-d-preserved known =
+    let e = elem (ct.tables-DEGREES-value {𝓁}) known.loop-d.d known.element-value.value known.element-value.is in
+    (omega (known.loop-d-test.is, known.d.is), λ j lt.
+        let cases : (j < known.loop-d.d) ⊎ (j ≡ known.loop-d.d) = omega (lt, known.d.is) in
+        elim cases [
+          inl b ↦ known.loop-d.invariant.1 j b
+        | inr s ↦ grind only (s, e, same_degrees {𝓁}, known.if-v.is)
+        ])
+
+pub params-deg-cast-d {𝓁} : params-deg-cast-d-goal {𝓁}
+params-deg-cast-d known = omega (known.loop-d.invariant.0)
+
+pub params-deg-returns {𝓁} : params-deg-returns-goal {𝓁}
+params-deg-returns known =
+    let v = known.args.v in
+    let found : find_first (λ x. ltb v x) degrees ≡ known.loop-d.d =
+        elim known.after-loop-d.branch [
+          inl way ↦
+            let e = elem (ct.tables-DEGREES-value {𝓁}) known.loop-d.d way.element-value.value way.element-value.is in
+            find_first_at (λ x. ltb v x) degrees known.loop-d.d (omega (degrees_length, way.loop-d-test.is))
+                (grind only (e, same_degrees {𝓁}, way.if-v.is)) known.loop-d.invariant.1
+        | inr way ↦
+            let at : known.loop-d.d ≡ 30 = omega (known.loop-d.invariant.0, way.loop-d-test.is) in
+            rw (at) (find_first_at (λ x. ltb v x) degrees 30 (omega degrees_length)
+                (grind only (last_degree, known.requires)) (λ j lt. known.loop-d.invariant.1 j (omega (lt, at))))
+        ] in
+    elim known.if-d-w.branch [
+      inl way ↦ grind only (way.value-is, way.if-d-w.is, found, known.d.is)
+    | inr way ↦ grind only (way.value-is, way.if-d-w.is, found, known.d.is)
+    ]
+
+pub params-impl-Params-new-in_bounds-value {𝓁} : params-impl-Params-new-in_bounds-value-goal {𝓁}
+params-impl-Params-new-in_bounds-value known =
+    omega (row_small known.args.k known.requires, known.row_of-i.ensures.value)
+
+
+-- A value read from row i of a table
+at_row : (k i v : ℕ) (l t : List ℕ) → i ≡ row_of k → t ≡ l → get_elem? t i ≡ Some v → v ≡ get_or l (row_of k) 0
+at_row k i v l t ei et e = rw (← ei, ← et) (elem t i v e).0
+
+pub params-impl-Params-new-overflow_add-l {𝓁} : params-impl-Params-new-overflow_add-l-goal {𝓁}
+params-impl-Params-new-overflow_add-l known =
+    let k = known.args.k in
+    let vr = valid_row k known.requires in
+    let i = known.row_of-i.result in
+    let ak = at_row k i _ k_primes _ known.row_of-i.ensures.value (same_k {𝓁}) known.element-value.is in
+    let a_s = at_row k i _ ss _ known.row_of-i.ensures.value (same_s {𝓁}) known.element-value-2.is in
+    omega (vr.5, vr.8.7, ak, a_s)
+
+pub params-impl-Params-new-overflow_add-l-2 {𝓁} : params-impl-Params-new-overflow_add-l-2-goal {𝓁}
+params-impl-Params-new-overflow_add-l-2 known =
+    let k = known.args.k in
+    let vr = valid_row k known.requires in
+    let i = known.row_of-i.result in
+    let ak = at_row k i _ k_primes _ known.row_of-i.ensures.value (same_k {𝓁}) known.element-value.is in
+    let a_s = at_row k i _ ss _ known.row_of-i.ensures.value (same_s {𝓁}) known.element-value-2.is in
+    let ah = at_row k i _ hs _ known.row_of-i.ensures.value (same_h {𝓁}) known.element-value-3.is in
+    omega (vr.5, vr.8.7, ak, a_s, ah)
+
+pub params-impl-Params-new-overflow_sub-result {𝓁} : params-impl-Params-new-overflow_sub-result-goal {𝓁}
+params-impl-Params-new-overflow_sub-result known =
+    let k = known.args.k in
+    let vr = valid_row k known.requires in
+    let i = known.row_of-i.result in
+    let ak = at_row k i _ k_primes _ known.row_of-i.ensures.value (same_k {𝓁}) known.element-value.is in
+    let a_s = at_row k i _ ss _ known.row_of-i.ensures.value (same_s {𝓁}) known.element-value-2.is in
+    let ah = at_row k i _ hs _ known.row_of-i.ensures.value (same_h {𝓁}) known.element-value-3.is in
+    let aw = at_row k i _ ws _ known.row_of-i.ensures.value (same_w {𝓁}) known.element-value-4.is in
+    omega (vr.3, vr.5, vr.8.5, ak, a_s, ah, aw, known.l.is)
+
+pub params-impl-Params-new-overflow_sub-result-2 {𝓁} : params-impl-Params-new-overflow_sub-result-2-goal {𝓁}
+params-impl-Params-new-overflow_sub-result-2 known =
+    let k = known.args.k in
+    let vr = valid_row k known.requires in
+    let i = known.row_of-i.result in
+    let a_s = at_row k i _ ss _ known.row_of-i.ensures.value (same_s {𝓁}) known.element-value-2.is in
+    let aw = at_row k i _ ws _ known.row_of-i.ensures.value (same_w {𝓁}) known.element-value-4.is in
+    omega (vr.1, vr.3, vr.8.4, a_s, aw)
+
+pub params-impl-Params-new-invariant_of-result {𝓁} : params-impl-Params-new-invariant_of-result-goal {𝓁}
+params-impl-Params-new-invariant_of-result known =
+    let k = known.args.k in
+    let i = known.row_of-i.result in
+    let ei = known.row_of-i.ensures.value in
+    let nf = new_facts k (row_of k) _ _ _ _ _ _ known.requires refl
+        (at_row k i _ k_primes _ ei (same_k {𝓁}) known.element-value.is)
+        (at_row k i _ ss _ ei (same_s {𝓁}) known.element-value-2.is)
+        (at_row k i _ hs _ ei (same_h {𝓁}) known.element-value-3.is)
+        (at_row k i _ ws _ ei (same_w {𝓁}) known.element-value-4.is)
+        (at_row k i _ js _ ei (same_j {𝓁}) known.element-value-5.is)
+        (at_row k i _ p1s _ ei (same_p1 {𝓁}) known.element-value-6.is) in
+    record { valid = rw (known.l.is) nf.0 }
+
+pub params-impl-Params-new-returns {𝓁} : params-impl-Params-new-returns-goal {𝓁}
+params-impl-Params-new-returns known =
+    at_row known.args.k known.row_of-i.result _ k_primes _ known.row_of-i.ensures.value (same_k {𝓁})
+        known.element-value.is
+
+lt_next : (d n lt a w : ℕ) (out : List ℕ) → n < d
+    → (out ++ ((lt + a) % w ∷ [])) ++ lt_walk (d - (n + 1)) ((lt + a) % w) a w ≡ out ++ lt_walk (d - n) lt a w
+lt_next d n lt a w out h =
+    let e : d - n ≡ suc (d - (n + 1)) = omega h in
+    rw (e, append_assoc out ((lt + a) % w ∷ []) (lt_walk (d - (n + 1)) ((lt + a) % w) a w)) refl
+
+pi_next : (d1 m pi a1 p p1 w : ℕ) (out : List ℕ) → m < d1
+    → (out ++ ((w + skip p1 ((pi + a1) % p1) a1 p p1) ∷ [])) ++
+        pi_walk (d1 - (m + 1)) (skip p1 ((pi + a1) % p1) a1 p p1) a1 p p1 w ≡ out ++ pi_walk (d1 - m) pi a1 p p1 w
+pi_next d1 m pi a1 p p1 w out h =
+    let e : d1 - m ≡ suc (d1 - (m + 1)) = omega h in
+    let next = skip p1 ((pi + a1) % p1) a1 p p1 in
+    rw (e, append_assoc out ((w + next) ∷ []) (pi_walk (d1 - (m + 1)) next a1 p p1 w)) refl
+
+pub params-enc_indices-loop-n-preserved {𝓁} : params-enc_indices-loop-n-preserved-goal {𝓁}
+params-enc_indices-loop-n-preserved known =
+    let inv = known.loop-n.invariant in
+    let valid = known.ranges.prm-invariant.valid in
+    let wpos : 0 < known.args.prm.now.w = omega (valid.3, valid.8.4) in
+    let d = known.tuple-d.result.0 in
+    let a = known.tuple-d.result.1 in
+    (omega (inv.0, known.n.is), rw (known.lt.is) (mod-lt (known.loop-n.lt + a) {m = known.args.prm.now.w} wpos),
+        rw (known.push-2.ensures.value, known.n.is, known.lt.is)
+            (lt_next d known.loop-n.n known.loop-n.lt a known.args.prm.now.w known.loop-n.out known.loop-n-test.is ∙ inv.2))
+
+pub params-enc_indices-loop-m-init {𝓁} : params-enc_indices-loop-m-init-goal {𝓁}
+params-enc_indices-loop-m-init known =
+    let inv = known.loop-n.invariant in
+    let d = known.tuple-d.result.0 in
+    let gone : d - known.loop-n.n ≡ 0 = omega (known.loop-n-test.is) in
+    let b = known.tuple-d.result.2 in
+    let before : known.loop-n.out ≡ b ∷ lt_walk (d - 1) b known.tuple-d.result.1 known.args.prm.now.w =
+        sym (append-nil known.loop-n.out) ∙ rw gone at inv.2 in
+    (omega, known.skip-pi.ensures.small, rw (known.push-3.ensures.value, before, ← known.skip-pi.ensures.value,
+        append_assoc _ _ _) refl)
+
+pub params-enc_indices-loop-m-preserved {𝓁} : params-enc_indices-loop-m-preserved-goal {𝓁}
+params-enc_indices-loop-m-preserved known =
+    let inv = known.loop-m.invariant in
+    let d1 = known.tuple-d.result.3 in
+    let a1 = known.tuple-d.result.4 in
+    let prm = known.args.prm.now in
+    (omega (inv.0, known.m.is), known.skip-pi-2.ensures.small,
+        rw (known.push-4.ensures.value, known.m.is, known.skip-pi-2.ensures.value)
+            (pi_next d1 known.loop-m.m known.loop-m.pi a1 prm.p prm.p1 prm.w known.loop-m.out known.loop-m-test.is ∙ inv.2))
+
+pub params-enc_indices-returns {𝓁} : params-enc_indices-returns-goal {𝓁}
+params-enc_indices-returns known =
+    let inv = known.loop-m.invariant in
+    let valid = known.ranges.prm-invariant.valid in
+    let gone : known.tuple-d.result.3 - known.loop-m.m ≡ 0 = omega (known.loop-m-test.is) in
+    let tr = known.tuple-d.result in
+    let prm = known.args.prm.now in
+    let first = skip prm.p1 tr.5 tr.4 prm.p prm.p1 in
+    let done : known.loop-m.out ≡
+        (tr.2 ∷ lt_walk (tr.0 - 1) tr.2 tr.1 prm.w) ++ ((prm.w + first) ∷ pi_walk (tr.3 - 1) first tr.4 prm.p prm.p1 prm.w) =
+        sym (append-nil known.loop-m.out) ∙ rw gone at inv.2 in
+    rw (done, known.tuple-d.ensures.value, valid.3, valid.6, valid.4) refl

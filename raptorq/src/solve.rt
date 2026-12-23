@@ -1,0 +1,185 @@
+// Copyright 2026 The raptorq-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Solving A C = D over GF(256). The planner proposes row operations; each is checked here before it is applied to
+//! both sides, so the solutions stay the same. At the end each row must be 0 on both sides, or 1 in one column; then
+//! C is read off, and it is proved to be a solution and the only one.
+
+use crate::planner::Planner;
+use crate::rows;
+
+ghost { from native.List use get_or };
+
+/// A row operation: add row s to row d, scale row d by b, or add row s times b to row d
+#[derive(Clone, Copy)]
+pub enum Op {
+    Add(usize, usize),
+    Scale(usize, u8),
+    Fma(usize, usize, u8),
+}
+
+/// Applies op to the rows of a and e, if it is one that keeps the solutions
+fn apply(a: &mut Vec<u8>, e: &mut Vec<u8>, rows: usize, w: usize, t: usize, op: Op)
+    requires shape { specs.Shape a.old e.old rows w t }
+    ensures shape { specs.Shape a.new e.new rows w t }
+    ensures same { specs.Equiv a.old e.old a.new e.new rows w t }
+{
+    match op {
+        Op::Add(d, s) => {
+            if d < rows && s < rows && d != s {
+                rows::add_row(a, w, d, s);
+                rows::add_row(e, t, d, s);
+            }
+        }
+        Op::Scale(d, b) => {
+            if d < rows && b != 0 {
+                rows::scale_row(a, w, d, b);
+                rows::scale_row(e, t, d, b);
+            }
+        }
+        Op::Fma(d, s, b) => {
+            if d < rows && s < rows && d != s {
+                rows::fma_row(a, w, d, s, b);
+                rows::fma_row(e, t, d, s, b);
+            }
+        }
+    }
+}
+
+/// w if row r is 0, j if it is 1 in column j and 0 in the others, and w + 1 otherwise
+fn class_of(a: &Vec<u8>, w: usize, r: usize) -> usize
+    requires { r * w + w ≤ length a.now }
+    ensures { result ≤ w → specs.Class a.now w r result }
+{
+    let base = r * w;
+    let mut col = w;
+    let mut x = 0;
+    while x < w {
+        let v = a[base + x];
+        if v != 0 {
+            if v == 1 && col == w {
+                col = x;
+            } else {
+                return w + 1;
+            }
+        }
+        x += 1;
+    }
+    col
+}
+
+/// Whether row r of e is 0
+fn row_zero(e: &Vec<u8>, t: usize, r: usize) -> bool
+    requires { r * t + t ≤ length e.now }
+    ensures { result ≡ true → (k : ℕ) → k < t → get_or e.now (r * t + k) 0 ≡ 0 }
+{
+    let base = r * t;
+    let mut k = 0;
+    while k < t {
+        if e[base + k] != 0 {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether rows r and q of e are the same
+fn same_row(e: &Vec<u8>, t: usize, r: usize, q: usize) -> bool
+    requires { r * t + t ≤ length e.now }
+    requires { q * t + t ≤ length e.now }
+    ensures { result ≡ true → (k : ℕ) → k < t → get_or e.now (r * t + k) 0 ≡ get_or e.now (q * t + k) 0 }
+{
+    let rb = r * t;
+    let qb = q * t;
+    let mut k = 0;
+    while k < t {
+        if e[rb + k] != e[qb + k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// C read off a matrix whose rows are 0 or have one 1, if each column has such a row and the right sides agree
+fn finish(a: &Vec<u8>, e: &Vec<u8>, rows: usize, w: usize, t: usize) -> Option<Vec<u8>>
+    requires shape { specs.Shape a.now e.now rows w t }
+    ensures found { (out : List ℕ) → result ≡ Some out → specs.Answer a.now e.now rows w t out }
+{
+    let mut place: Vec<usize> = Vec::new();
+    let mut j = 0;
+    while j < w {
+        place.push(rows);
+        j += 1;
+    }
+    let mut r = 0;
+    while r < rows {
+        let c = class_of(a, w, r);
+        if c > w {
+            return None;
+        }
+        if c == w {
+            if !row_zero(e, t, r) {
+                return None;
+            }
+        } else {
+            let p = place[c];
+            if p == rows {
+                place[c] = r;
+            } else if !same_row(e, t, r, p) {
+                return None;
+            }
+        }
+        r += 1;
+    }
+    let mut out = Vec::new();
+    let mut col = 0;
+    while col < w {
+        let p = place[col];
+        if p >= rows {
+            return None;
+        }
+        let pb = p * t;
+        let mut k = 0;
+        while k < t {
+            out.push(e[pb + k]);
+            k += 1;
+        }
+        col += 1;
+    }
+    Some(out)
+}
+
+/// The solution C of A C = D, where A has rows rows and w columns and D has rows of t bytes, if A has rank w. The
+/// first v columns start in the planner's V, and the HDPC rows are those from hdpc_lo to hdpc_hi.
+pub(crate) fn solve(
+    mut a: Vec<u8>,
+    mut e: Vec<u8>,
+    rows: usize,
+    w: usize,
+    t: usize,
+    v: usize,
+    hdpc_lo: usize,
+    hdpc_hi: usize,
+) -> Option<Vec<u8>>
+    requires shape { specs.Shape a e rows w t }
+    ensures found { (out : List ℕ) → result ≡ Some out → specs.Answer a e rows w t out }
+{
+    let mut planner = Planner::new(&a, rows, w, v, hdpc_lo, hdpc_hi);
+    'plan: loop {
+        let ops = planner.next(&a);
+        if ops.is_empty() {
+            break;
+        }
+        let mut i = 0;
+        while i < ops.len() {
+            apply(&mut a, &mut e, rows, w, t, ops[i]);
+            i += 1;
+        }
+    }
+    if planner.failed() {
+        return None;
+    }
+    finish(&a, &e, rows, w, t)
+}

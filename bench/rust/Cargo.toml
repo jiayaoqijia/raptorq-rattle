@@ -1,0 +1,14 @@
+# The same benchmark, with the Rust crate. It needs Rust 1.85 or newer, since the crate uses edition 2024.
+[package]
+name = "bench-rust"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+raptorq = { version = "=2.0.2", default-features = false, features = ["std"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

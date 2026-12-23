@@ -1,0 +1,338 @@
+// Copyright 2026 The raptorq-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Packets and the object transmission information of RFC 6330 section 3, in the crate's byte layout, and the
+//! partition of section 4.4.1.2.
+
+use crate::tables::K_PRIME;
+
+ghost { from native.List use get_or, drop };
+
+/// ⌈num / denom⌉, cut to 32 bits as the crate does
+pub(crate) fn int_div_ceil(num: u64, denom: u64) -> u32
+    requires { 0 < denom }
+    ensures { result ≡ specs.div_ceil num denom }
+{
+    if num % denom == 0 {
+        ((num / denom) % 4294967296) as u32
+    } else {
+        ((num / denom + 1) % 4294967296) as u32
+    }
+}
+
+/// Section 4.4.1.2: i things into j parts, jl of size il and js of size is, as (il, is, jl, js). It panics if j is 0.
+pub fn partition(i: u32, j: u32) -> (u32, u32, u32, u32)
+    ensures { j ≡ 0 → ⊥ }
+    ensures { result ≡ specs.partition i j }
+{
+    assert!(j != 0);
+    let il = int_div_ceil(i as u64, j as u64);
+    let is = i / j;
+    let jl = i - is * j;
+    let js = j - jl;
+    (il, is, jl, js)
+}
+
+/// The source block number and the encoding symbol id of a packet, which has 24 bits
+#[derive(Clone, Copy, Drop)]
+pub struct PayloadId {
+    source_block_number: u8,
+    encoding_symbol_id: u32,
+    ghost valid: { encoding_symbol_id < 16777216 },
+}
+
+impl PayloadId {
+    /// It panics if the encoding symbol id doesn't fit in 24 bits.
+    pub fn new(source_block_number: u8, encoding_symbol_id: u32) -> PayloadId
+        ensures { encoding_symbol_id < 16777216 }
+        ensures { result.source_block_number ≡ source_block_number }
+        ensures { result.encoding_symbol_id ≡ encoding_symbol_id }
+    {
+        assert!(encoding_symbol_id < 16777216);
+        PayloadId { source_block_number, encoding_symbol_id }
+    }
+
+    pub fn deserialize(data: &[u8; 4]) -> PayloadId
+        ensures { result.source_block_number ≡ get_or «data».now 0 0 }
+        ensures { result.encoding_symbol_id ≡ specs.payload_esi «data».now }
+    {
+        PayloadId {
+            source_block_number: data[0],
+            encoding_symbol_id: ((data[1] as u32) << 16) + ((data[2] as u32) << 8) + data[3] as u32,
+        }
+    }
+
+    pub fn serialize(&self) -> [u8; 4]
+        ensures { result ≡ specs.payload_bytes self.now.source_block_number self.now.encoding_symbol_id }
+    {
+        [
+            self.source_block_number,
+            ((self.encoding_symbol_id >> 16) % 256) as u8,
+            ((self.encoding_symbol_id >> 8) % 256) as u8,
+            (self.encoding_symbol_id % 256) as u8,
+        ]
+    }
+
+    pub fn source_block_number(&self) -> u8
+        ensures { result ≡ self.now.source_block_number }
+    {
+        self.source_block_number
+    }
+
+    pub fn encoding_symbol_id(&self) -> u32
+        ensures { result ≡ self.now.encoding_symbol_id }
+    {
+        self.encoding_symbol_id
+    }
+}
+
+/// A packet: its payload id and its symbol
+#[derive(Clone, Drop)]
+pub struct EncodingPacket {
+    pub(crate) payload_id: PayloadId,
+    pub(crate) data: Vec<u8>,
+}
+
+impl EncodingPacket {
+    pub fn new(payload_id: PayloadId, data: Vec<u8>) -> EncodingPacket
+        ensures { result.payload_id ≡ payload_id }
+        ensures { result.«data» ≡ «data» }
+    {
+        EncodingPacket { payload_id, data }
+    }
+
+    /// The packet of the bytes that serialize gives. It panics if there are fewer than four.
+    pub fn deserialize(data: &[u8]) -> EncodingPacket
+        ensures { length «data».now < 4 → ⊥ }
+        ensures { result.payload_id.source_block_number ≡ get_or «data».now 0 0 }
+        ensures { result.payload_id.encoding_symbol_id ≡ specs.payload_esi «data».now }
+        ensures { result.«data» ≡ drop 4 «data».now }
+    {
+        assert!(data.len() >= 4);
+        let payload_data = [data[0], data[1], data[2], data[3]];
+        let mut rest = Vec::new();
+        rest.extend_from_bytes(&data[4..]);
+        EncodingPacket { payload_id: PayloadId::deserialize(&payload_data), data: rest }
+    }
+
+    /// The four bytes of the payload id, then the symbol
+    pub fn serialize(&self) -> Vec<u8>
+        ensures {
+            result ≡ specs.payload_bytes self.now.payload_id.source_block_number self.now.payload_id.encoding_symbol_id
+              ++ self.now.«data»
+        }
+    {
+        let mut serialized = Vec::new();
+        serialized.extend_from_bytes(&self.payload_id.serialize());
+        serialized.extend_from_bytes(&self.data);
+        serialized
+    }
+
+    pub fn payload_id(&self) -> PayloadId
+        ensures { result ≡ self.now.payload_id }
+    {
+        self.payload_id
+    }
+
+    pub fn data(&self) -> &[u8]
+        ensures { result.now ≡ self.now.«data» }
+    {
+        &self.data
+    }
+
+    pub fn split(self) -> (PayloadId, Vec<u8>)
+        ensures { result ≡ (self.payload_id, self.«data») }
+    {
+        (self.payload_id, self.data)
+    }
+}
+
+/// The object transmission information: the transfer length in bytes (40 bits), the symbol size, the numbers of
+/// source blocks and of sub-blocks, and the symbol alignment
+#[derive(Clone, Copy, Drop)]
+pub struct ObjectTransmissionInformation {
+    transfer_length: u64,
+    symbol_size: u16,
+    num_source_blocks: u8,
+    num_sub_blocks: u16,
+    symbol_alignment: u8,
+}
+
+impl ObjectTransmissionInformation {
+    /// It panics as the crate does: if the transfer length is above 942574504275, if the alignment doesn't divide the
+    /// symbol size, or if a source block would have more than 56403 symbols.
+    pub fn new(
+        transfer_length: u64,
+        symbol_size: u16,
+        source_blocks: u8,
+        sub_blocks: u16,
+        alignment: u8,
+    ) -> ObjectTransmissionInformation
+        ensures { transfer_length ≤ 942574504275 }
+        ensures { result.transfer_length ≡ transfer_length }
+        ensures { result.symbol_size ≡ symbol_size }
+        ensures { result.num_source_blocks ≡ source_blocks }
+        ensures { result.num_sub_blocks ≡ sub_blocks }
+        ensures { result.symbol_alignment ≡ alignment }
+    {
+        assert!(transfer_length <= 942574504275);
+        assert!(alignment != 0);
+        assert!(symbol_size % alignment as u16 == 0);
+        if symbol_size != 0 && source_blocks != 0 {
+            let symbols = int_div_ceil(transfer_length, symbol_size as u64);
+            let required = int_div_ceil(symbols as u64, source_blocks as u64);
+            assert!(required <= 56403);
+        }
+        ObjectTransmissionInformation {
+            transfer_length,
+            symbol_size,
+            num_source_blocks: source_blocks,
+            num_sub_blocks: sub_blocks,
+            symbol_alignment: alignment,
+        }
+    }
+
+    pub fn deserialize(data: &[u8; 12]) -> ObjectTransmissionInformation
+        ensures { result.transfer_length ≡ specs.oti_length «data».now }
+        ensures { result.symbol_size ≡ get_or «data».now 6 0 * 256 + get_or «data».now 7 0 }
+        ensures { result.num_source_blocks ≡ get_or «data».now 8 0 }
+        ensures { result.num_sub_blocks ≡ get_or «data».now 9 0 * 256 + get_or «data».now 10 0 }
+        ensures { result.symbol_alignment ≡ get_or «data».now 11 0 }
+    {
+        ObjectTransmissionInformation {
+            transfer_length: ((data[0] as u64) << 32)
+                + ((data[1] as u64) << 24)
+                + ((data[2] as u64) << 16)
+                + ((data[3] as u64) << 8)
+                + (data[4] as u64),
+            symbol_size: ((data[6] as u16) << 8) + data[7] as u16,
+            num_source_blocks: data[8],
+            num_sub_blocks: ((data[9] as u16) << 8) + data[10] as u16,
+            symbol_alignment: data[11],
+        }
+    }
+
+    pub fn serialize(&self) -> [u8; 12]
+        ensures {
+            result ≡ specs.oti_bytes self.now.transfer_length self.now.symbol_size self.now.num_source_blocks
+                self.now.num_sub_blocks self.now.symbol_alignment
+        }
+    {
+        let f = self.transfer_length;
+        [
+            ((f >> 32) % 256) as u8,
+            ((f >> 24) % 256) as u8,
+            ((f >> 16) % 256) as u8,
+            ((f >> 8) % 256) as u8,
+            (f % 256) as u8,
+            0,
+            ((self.symbol_size >> 8) % 256) as u8,
+            (self.symbol_size % 256) as u8,
+            self.num_source_blocks,
+            ((self.num_sub_blocks >> 8) % 256) as u8,
+            (self.num_sub_blocks % 256) as u8,
+            self.symbol_alignment,
+        ]
+    }
+
+    /// The parameters that the crate picks for a decoder with mem bytes of memory: the largest symbol that fits in a
+    /// packet, a multiple of 8 for packets of 64 bytes or more, then as few source blocks and sub-blocks as fit
+    pub(crate) fn generate_encoding_parameters(
+        transfer_length: u64,
+        max_packet_size: u16,
+        decoder_memory_requirement: u64,
+    ) -> ObjectTransmissionInformation
+        ensures { max_packet_size ≡ 0 → ⊥ }
+        ensures { result.transfer_length ≡ transfer_length }
+        ensures { result.symbol_alignment ≡ cond (leb 64 max_packet_size) 8 1 }
+        ensures { result.symbol_size ≡ max_packet_size - max_packet_size % cond (leb 64 max_packet_size) 8 1 }
+    {
+        let alignment: u16 = if max_packet_size >= 64 { 8 } else { 1 };
+        let sub_symbol_size: u16 = alignment;
+        assert!(max_packet_size >= alignment);
+        let symbol_size = max_packet_size - max_packet_size % alignment;
+        let kt = int_div_ceil(transfer_length, symbol_size as u64);
+        let n_max = symbol_size as u32 / (sub_symbol_size as u32 * alignment as u32);
+        let most = kl(symbol_size, alignment, n_max, decoder_memory_requirement);
+        assert!(most != 0);
+        let blocks = int_div_ceil(kt as u64, most as u64);
+        assert!(blocks != 0);
+        let mut n: u32 = 1;
+        let mut i: u32 = 1;
+        while i <= n_max {
+            n = i;
+            if int_div_ceil(kt as u64, blocks as u64) <= kl(symbol_size, alignment, i, decoder_memory_requirement) {
+                break;
+            }
+            i += 1;
+        }
+        ObjectTransmissionInformation {
+            transfer_length,
+            symbol_size,
+            num_source_blocks: (blocks % 256) as u8,
+            num_sub_blocks: (n % 65536) as u16,
+            symbol_alignment: alignment as u8,
+        }
+    }
+
+    /// The parameters for a decoder with 10 MiB of memory
+    pub fn with_defaults(transfer_length: u64, max_packet_size: u16) -> ObjectTransmissionInformation
+        ensures { max_packet_size ≡ 0 → ⊥ }
+        ensures { result.transfer_length ≡ transfer_length }
+        ensures { result.symbol_alignment ≡ cond (leb 64 max_packet_size) 8 1 }
+        ensures { result.symbol_size ≡ max_packet_size - max_packet_size % cond (leb 64 max_packet_size) 8 1 }
+    {
+        ObjectTransmissionInformation::generate_encoding_parameters(transfer_length, max_packet_size, 10 * 1024 * 1024)
+    }
+
+    pub fn transfer_length(&self) -> u64
+        ensures { result ≡ self.now.transfer_length }
+    {
+        self.transfer_length
+    }
+
+    pub fn symbol_size(&self) -> u16
+        ensures { result ≡ self.now.symbol_size }
+    {
+        self.symbol_size
+    }
+
+    pub fn source_blocks(&self) -> u8
+        ensures { result ≡ self.now.num_source_blocks }
+    {
+        self.num_source_blocks
+    }
+
+    pub fn sub_blocks(&self) -> u16
+        ensures { result ≡ self.now.num_sub_blocks }
+    {
+        self.num_sub_blocks
+    }
+
+    pub fn symbol_alignment(&self) -> u8
+        ensures { result ≡ self.now.symbol_alignment }
+    {
+        self.symbol_alignment
+    }
+}
+
+/// KL(n) of section 4.4.1.2: the largest K' whose sub-blocks of n parts fit in the decoder's memory. It panics if
+/// none does.
+fn kl(symbol_size: u16, alignment: u16, n: u32, memory: u64) -> u32
+    requires { 0 < symbol_size }
+    requires { 0 < alignment }
+    requires { 0 < n }
+{
+    let x = int_div_ceil(symbol_size as u64, alignment as u64 * n as u64);
+    assert!(x != 0);
+    let mut i: usize = 477;
+    while i > 0 {
+        i -= 1;
+        let kprime = K_PRIME[i];
+        if kprime as u64 <= (memory / (alignment as u64 * x as u64)) % 4294967296 {
+            return kprime;
+        }
+    }
+    assert!(false);
+    0
+}

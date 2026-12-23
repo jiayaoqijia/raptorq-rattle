@@ -1,0 +1,150 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rows ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, ℕ, bit_xor, refl, inl, inr, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or, length, set, get_or-append, get_or-append_right, length-append
+from RattleGenerated.Prelude use [], ◌∷◌, ◌++◌, ◌-◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.raptorq.specs.Algebra use update, update_out, length_update, apart
+from Rattle.raptorq.specs.Field use mul
+from Rattle.raptorq.crate.proofs.Tables use elem
+from Rattle.raptorq.crate.needs use
+    rows-add_row-in_bounds-value-goal, rows-add_row-in_bounds-value-2-goal, rows-add_row-in_bounds-value-3-goal,
+    rows-add_row-loop-x-preserved-goal, rows-scale_row-in_bounds-value-goal, rows-scale_row-in_bounds-value-3-goal,
+    rows-scale_row-loop-x-preserved-goal, rows-fma_row-in_bounds-value-goal, rows-fma_row-in_bounds-value-2-goal,
+    rows-fma_row-in_bounds-value-4-goal, rows-fma_row-loop-x-preserved-goal, rows-products-loop-x-preserved-goal
+
+-- Where a row operation reads, before it writes
+pub src_away : (w d s x : ℕ) → x < w → (s * w + x < d * w) ⊎ (d * w + x ≤ s * w + x)
+src_away w d s x lt =
+    let cases : (s ≡ d) ⊎ (s ≢ d) = omega in
+    elim cases [
+      inl same ↦ inr (omega (ap (λ n. n * w) same))
+    | inr ne ↦ elim (apart w s d x ne lt) [ inl b ↦ inl b | inr a ↦ inr (omega a) ]
+    ]
+
+pub read_at : (sl cur orig : List ℕ) (w d x q v : ℕ) (f : ℕ → ℕ) → sl ≡ cur → cur ≡ update orig w d f x
+    → (q < d * w) ⊎ (d * w + x ≤ q) → get_elem? sl q ≡ Some v → v ≡ get_or orig q 0
+read_at sl cur orig w d x q v f e1 e2 away found =
+    (elem sl q v found).0 ∙ ap (λ l. get_or l q 0) (e1 ∙ e2) ∙ update_out orig w d f x q away
+
+pub fits_at : (sl cur orig : List ℕ) (w d x q : ℕ) (f : ℕ → ℕ) → sl ≡ cur → cur ≡ update orig w d f x
+    → q < length orig → q < length sl
+fits_at sl cur orig w d x q f e1 e2 lt = omega (ap length (e1 ∙ e2) ∙ length_update orig w d f x, lt)
+
+pub wrote_at : (newv sl_old sl_new cur orig : List ℕ) (w d x xr p v : ℕ) (f : ℕ → ℕ)
+    → sl_old ≡ cur → sl_new ≡ newv → sl_new ≡ set sl_old p v → p ≡ d * w + x → cur ≡ update orig w d f x → v ≡ f x
+    → xr ≡ x + 1 → newv ≡ update orig w d f xr
+wrote_at newv sl_old sl_new cur orig w d x xr p v f b a e ep c fv exr =
+    let next : xr ≡ suc x = omega exr in
+    sym a ∙ e ∙ ap (λ l. set l p v) (b ∙ c) ∙ ap (λ q. set (update orig w d f x) q v) ep
+        ∙ ap (set (update orig w d f x) (d * w + x)) fv ∙ ap (update orig w d f) (sym next)
+
+pub rows-add_row-in_bounds-value {𝓁} : rows-add_row-in_bounds-value-goal {𝓁}
+rows-add_row-in_bounds-value known =
+    fits_at _ _ _ known.args.w known.args.d known.loop-x.x _ _ known.deref.ensures.value known.loop-x.invariant.1
+        (omega (known.dw.is, known.requires.dest, known.loop-x-test.is))
+
+pub rows-add_row-in_bounds-value-2 {𝓁} : rows-add_row-in_bounds-value-2-goal {𝓁}
+rows-add_row-in_bounds-value-2 known =
+    fits_at _ _ _ known.args.w known.args.d known.loop-x.x _ _ known.deref-2.ensures.value known.loop-x.invariant.1
+        (omega (known.sw.is, known.requires.src, known.loop-x-test.is))
+
+pub rows-add_row-in_bounds-value-3 {𝓁} : rows-add_row-in_bounds-value-3-goal {𝓁}
+rows-add_row-in_bounds-value-3 known =
+    fits_at _ _ _ known.args.w known.args.d known.loop-x.x _ _ known.deref_mut.ensures.before known.loop-x.invariant.1
+        (omega (known.dw.is, known.requires.dest, known.loop-x-test.is))
+
+pub rows-add_row-loop-x-preserved {𝓁} : rows-add_row-loop-x-preserved-goal {𝓁}
+rows-add_row-loop-x-preserved known =
+    let w = known.args.w in
+    let d = known.args.d in
+    let s = known.args.s in
+    let x = known.loop-x.x in
+    let inv = known.loop-x.invariant.1 in
+    let r1 = read_at _ _ _ w d x _ _ _ known.deref.ensures.value inv (inr (omega known.dw.is)) known.element-value.is in
+    let r2 = read_at _ _ _ w d x _ _ _ known.deref-2.ensures.value inv
+        (rw (known.sw.is) (src_away w d s x known.loop-x-test.is)) known.element-value-2.is in
+    (omega (known.x.is, known.loop-x-test.is),
+     wrote_at _ _ _ _ _ w d x _ _ _ _ known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value
+        (omega known.dw.is) inv (rw (known.v.is, r1, r2, known.dw.is, known.sw.is) refl) known.x.is)
+
+pub rows-products-loop-x-preserved {𝓁} : rows-products-loop-x-preserved-goal {𝓁}
+rows-products-loop-x-preserved known =
+    let inv = known.loop-x.invariant in
+    let out = known.loop-x.out in
+    let v = known.mul.result in
+    let pushed = known.push.ensures.value in
+    let len : length known.borrow-push.new ≡ known.loop-x.x + 1 = rw (pushed, length-append out (v ∷ [])) (omega inv.1) in
+    (omega (known.x.is, known.loop-x-test.is), omega (len, known.x.is), λ y lt.
+        let cases : (y < known.loop-x.x) ⊎ (y ≡ known.loop-x.x) = omega (lt, known.x.is) in
+        elim cases [
+          inl b ↦ rw (pushed, get_or-append out (v ∷ []) 0 y (omega (b, inv.1))) (inv.2 y b)
+        | inr e ↦
+            let last = get_or-append_right out (v ∷ []) 0 y (omega (e, inv.1)) in
+            let zero_at : y - length out ≡ 0 = omega (e, inv.1) in
+            rw (pushed, last, zero_at, known.mul.ensures.value, e) refl
+        ])
+
+-- A value read from the table of products b * x
+pub product_at : (sl table : List ℕ) (b x v : ℕ) → sl ≡ table
+    → ((y : ℕ) → y < 256 → get_or table y 0 ≡ mul b y) → x < 256 → get_elem? sl x ≡ Some v → v ≡ mul b x
+product_at sl table b x v e each small found = (elem sl x v found).0 ∙ ap (λ l. get_or l x 0) e ∙ each x small
+
+pub rows-scale_row-in_bounds-value {𝓁} : rows-scale_row-in_bounds-value-goal {𝓁}
+rows-scale_row-in_bounds-value known =
+    fits_at _ _ _ known.args.w known.args.d known.loop-x.x _ _ known.deref.ensures.value known.loop-x.invariant.1
+        (omega (known.dw.is, known.requires, known.loop-x-test.is))
+
+pub rows-scale_row-in_bounds-value-3 {𝓁} : rows-scale_row-in_bounds-value-3-goal {𝓁}
+rows-scale_row-in_bounds-value-3 known =
+    fits_at _ _ _ known.args.w known.args.d known.loop-x.x _ _ known.deref_mut.ensures.before known.loop-x.invariant.1
+        (omega (known.dw.is, known.requires, known.loop-x-test.is))
+
+pub rows-scale_row-loop-x-preserved {𝓁} : rows-scale_row-loop-x-preserved-goal {𝓁}
+rows-scale_row-loop-x-preserved known =
+    let w = known.args.w in
+    let d = known.args.d in
+    let x = known.loop-x.x in
+    let inv = known.loop-x.invariant.1 in
+    let r1 = read_at _ _ _ w d x _ _ _ known.deref.ensures.value inv (inr (omega known.dw.is)) known.element-value.is in
+    let p = product_at _ _ known.args.b _ _ known.deref-v.ensures.value known.products-table.ensures.each
+        known.ranges-value.value known.element-value-2.is in
+    (omega (known.x.is, known.loop-x-test.is),
+     wrote_at _ _ _ _ _ w d x _ _ _ _ known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value
+        (omega known.dw.is) inv (rw (p, r1, known.dw.is) refl) known.x.is)
+
+pub rows-fma_row-in_bounds-value {𝓁} : rows-fma_row-in_bounds-value-goal {𝓁}
+rows-fma_row-in_bounds-value known =
+    fits_at _ _ _ known.args.w known.args.d known.loop-x.x _ _ known.deref.ensures.value known.loop-x.invariant.1
+        (omega (known.dw.is, known.requires.dest, known.loop-x-test.is))
+
+pub rows-fma_row-in_bounds-value-2 {𝓁} : rows-fma_row-in_bounds-value-2-goal {𝓁}
+rows-fma_row-in_bounds-value-2 known =
+    fits_at _ _ _ known.args.w known.args.d known.loop-x.x _ _ known.deref-3.ensures.value known.loop-x.invariant.1
+        (omega (known.sw.is, known.requires.src, known.loop-x-test.is))
+
+pub rows-fma_row-in_bounds-value-4 {𝓁} : rows-fma_row-in_bounds-value-4-goal {𝓁}
+rows-fma_row-in_bounds-value-4 known =
+    fits_at _ _ _ known.args.w known.args.d known.loop-x.x _ _ known.deref_mut.ensures.before known.loop-x.invariant.1
+        (omega (known.dw.is, known.requires.dest, known.loop-x-test.is))
+
+pub rows-fma_row-loop-x-preserved {𝓁} : rows-fma_row-loop-x-preserved-goal {𝓁}
+rows-fma_row-loop-x-preserved known =
+    let w = known.args.w in
+    let d = known.args.d in
+    let s = known.args.s in
+    let x = known.loop-x.x in
+    let inv = known.loop-x.invariant.1 in
+    let r1 = read_at _ _ _ w d x _ _ _ known.deref.ensures.value inv (inr (omega known.dw.is)) known.element-value.is in
+    let r2 = read_at _ _ _ w d x _ _ _ known.deref-3.ensures.value inv
+        (rw (known.sw.is) (src_away w d s x known.loop-x-test.is)) known.element-value-2.is in
+    let p = product_at _ _ known.args.b _ _ known.deref-2.ensures.value known.products-table.ensures.each
+        known.ranges-value-2.value known.element-value-3.is in
+    (omega (known.x.is, known.loop-x-test.is),
+     wrote_at _ _ _ _ _ w d x _ _ _ _ known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value
+        (omega known.dw.is) inv (rw (known.v.is, p, r1, r2, known.dw.is, known.sw.is) refl) known.x.is)

@@ -1,0 +1,71 @@
+// Copyright 2026 The raptorq-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The row operations of the decoder, on a matrix of width w kept row by row in one vector: adding a row to another,
+//! scaling a row, and adding a multiple of a row. Each is the operation of `specs/Algebra.antt`.
+
+use crate::field;
+
+ghost { from native.List use get_or };
+
+/// The products b * x for every byte x
+fn products(b: u8) -> Vec<u8>
+    ensures { length result ≡ 256 }
+    ensures each { (x : ℕ) → x < 256 → get_or result x 0 ≡ specs.mul b x }
+{
+    let mut out = Vec::new();
+    let mut x: usize = 0;
+    while x < 256 {
+        out.push(field::mul(b, x as u8));
+        x += 1;
+    }
+    out
+}
+
+/// Row d plus row s
+pub(crate) fn add_row(m: &mut Vec<u8>, w: usize, d: usize, s: usize)
+    requires dest { d * w + w ≤ length m.old }
+    requires src { s * w + w ≤ length m.old }
+    ensures { m.new ≡ specs.add_row m.old w d s }
+{
+    let dw = d * w;
+    let sw = s * w;
+    let mut x = 0;
+    while x < w {
+        let v = m[dw + x] ^ m[sw + x];
+        m[dw + x] = v;
+        x += 1;
+    }
+}
+
+/// Row d times b
+pub(crate) fn scale_row(m: &mut Vec<u8>, w: usize, d: usize, b: u8)
+    requires dest { d * w + w ≤ length m.old }
+    ensures { m.new ≡ specs.scale_row m.old w d b }
+{
+    let table = products(b);
+    let dw = d * w;
+    let mut x = 0;
+    while x < w {
+        let v = table[m[dw + x] as usize];
+        m[dw + x] = v;
+        x += 1;
+    }
+}
+
+/// Row d plus row s times b
+pub(crate) fn fma_row(m: &mut Vec<u8>, w: usize, d: usize, s: usize, b: u8)
+    requires dest { d * w + w ≤ length m.old }
+    requires src { s * w + w ≤ length m.old }
+    ensures { m.new ≡ specs.fma_row m.old w d s b }
+{
+    let table = products(b);
+    let dw = d * w;
+    let sw = s * w;
+    let mut x = 0;
+    while x < w {
+        let v = m[dw + x] ^ table[m[sw + x] as usize];
+        m[dw + x] = v;
+        x += 1;
+    }
+}

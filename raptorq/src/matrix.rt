@@ -1,0 +1,162 @@
+// Copyright 2026 The raptorq-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The matrix A of section 5.3.3.3: S LDPC rows, H HDPC rows, then one LT row for each internal symbol id, over the L
+//! intermediate symbols. It is kept dense, row by row.
+
+use crate::field;
+use crate::params;
+use crate::params::Params;
+
+ghost { from native.List use get_or, drop };
+
+/// Doubling in GF(256), that is a product with alpha
+fn twice(x: u8) -> u8
+    ensures { result ≡ specs.twice x }
+{
+    if x < 128 {
+        x * 2
+    } else {
+        (x << 1) ^ 29
+    }
+}
+
+/// n zeros
+fn zeros(n: usize) -> Vec<u8>
+    ensures len { length result ≡ n }
+    ensures each { (j : ℕ) → get_or result j 0 ≡ 0 }
+{
+    let mut out = Vec::new();
+    let mut z = 0;
+    while z < n {
+        out.push(0);
+        z += 1;
+    }
+    out
+}
+
+/// Entry (r, j) of G_LDPC,1, I_S and G_LDPC,2
+fn ldpc_entry(prm: &Params, r: usize, j: usize) -> u8
+    requires { r < prm.now.s }
+    ensures { result ≡ specs.ldpc_entry prm.now.k_prime r j }
+{
+    let s = prm.s as usize;
+    let b = prm.b as usize;
+    let w = prm.w as usize;
+    let p = prm.p as usize;
+    if j < b {
+        let a = 1 + j / s;
+        let b0 = j % s;
+        let b1 = (b0 + a) % s;
+        let b2 = (b1 + a) % s;
+        if r == b0 || r == b1 || r == b2 { 1 } else { 0 }
+    } else if j < w {
+        if j - b == r { 1 } else { 0 }
+    } else if j < w + p {
+        if j - w == r % p || j - w == (r + 1) % p { 1 } else { 0 }
+    } else {
+        0
+    }
+}
+
+/// Row r of G_HDPC = MT * GAMMA, from the right by Horner's rule as the crate does
+fn hdpc_row(prm: &Params, r: usize) -> Vec<u8>
+    ensures len { length result ≡ prm.now.k_prime + prm.now.s }
+    ensures each {
+        (j : ℕ) → j < prm.now.k_prime + prm.now.s
+            → get_or result j 0 ≡ specs.hdpc_sum prm.now.k_prime r j (prm.now.k_prime + prm.now.s - j)
+    }
+{
+    let ks = (prm.k_prime + prm.s) as usize;
+    let h = prm.h;
+    let mut g = zeros(ks);
+    g[ks - 1] = field::power(r);
+    let mut j = ks - 1;
+    while j > 0 {
+        j -= 1;
+        let r6 = params::rand((j + 1) as u32, 6, h) as usize;
+        let r7 = params::rand((j + 1) as u32, 7, h - 1) as usize;
+        let m6: u8 = if r == r6 { 1 } else { 0 };
+        let m7: u8 = if r == (r6 + r7 + 1) % (h as usize) { 1 } else { 0 };
+        let v = (m6 ^ m7) ^ twice(g[j + 1]);
+        g[j] = v;
+    }
+    g
+}
+
+/// The LT row of internal symbol id x: 1 in each column that its encoding symbol adds
+fn lt_row(prm: &Params, x: u32) -> Vec<u8>
+    ensures len { length result ≡ prm.now.l }
+    ensures each { (j : ℕ) → j < prm.now.l → get_or result j 0 ≡ specs.lt_entry prm.now.k_prime x j }
+{
+    let idx = params::enc_indices(prm, x);
+    let l = prm.l as usize;
+    let mut row = zeros(l);
+    let mut n = 0;
+    while n < idx.len() {
+        let q = idx[n] as usize;
+        if q < l {
+            let v = row[q] ^ 1;
+            row[q] = v;
+        }
+        n += 1;
+    }
+    row
+}
+
+/// Row i of A
+fn system_row(prm: &Params, isis: &Vec<u32>, i: usize) -> Vec<u8>
+    requires { i < prm.now.s + prm.now.h + length isis.now }
+    ensures len { length result ≡ prm.now.l }
+    ensures each { (j : ℕ) → j < prm.now.l → get_or result j 0 ≡ specs.system_entry prm.now.k_prime isis.now i j }
+{
+    let l = prm.l as usize;
+    let s = prm.s as usize;
+    let h = prm.h as usize;
+    if i < s {
+        let mut row = Vec::new();
+        let mut c = 0;
+        while c < l {
+            row.push(ldpc_entry(prm, i, c));
+            c += 1;
+        }
+        row
+    } else if i < s + h {
+        let r = i - s;
+        let g = hdpc_row(prm, r);
+        let ks = (prm.k_prime + prm.s) as usize;
+        let mut row = Vec::new();
+        let mut j = 0;
+        while j < l {
+            let v = if j < ks { g[j] } else if j - ks == r { 1 } else { 0 };
+            row.push(v);
+            j += 1;
+        }
+        row
+    } else {
+        lt_row(prm, isis[i - s - h])
+    }
+}
+
+/// A for the internal symbol ids isis, row by row
+pub(crate) fn system(prm: &Params, isis: &Vec<u32>) -> Vec<u8>
+    ensures {
+        result ≡ specs.matrix (prm.now.s + prm.now.h + length isis.now) prm.now.l
+            (specs.system_entry prm.now.k_prime isis.now)
+    }
+{
+    let rows = prm.s as usize + prm.h as usize + isis.len();
+    let l = prm.l as usize;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rows {
+        let row = system_row(prm, isis, i);
+        let mut j = 0;
+        while j < l {
+            out.push(row[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}

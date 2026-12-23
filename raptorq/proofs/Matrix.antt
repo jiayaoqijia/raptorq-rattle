@@ -1,0 +1,237 @@
+-- Copyright 2026 The raptorq-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `matrix.rt`.
+from RattleGenerated.Prelude use ThisTarget
+mod Matrix ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, bit_xor, cond, eqb, false, inl, inr, leb, ltb, not, refl, true, ℕ, ⊤, ◌%◌,
+    ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, [], ◌∷◌, ◌++◌
+from native.List use
+    get_elem?, get_or, length, set, drop, length-set, get_or-set_same, get_or-set-ne, get_or-eq_default,
+    drop_of_length-le
+from native.Bits use bit_xor-zero, zero-bit_xor
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.raptorq.crate.proofs.Tables use elem
+from Rattle.raptorq.crate.proofs.Solve use push_at, push_last, push_length
+from Rattle.raptorq.specs.Rfc use parity, hdpc_sum, hdpc_entry, system_entry, ind, rand, enc_indices, lt_entry, ldpc_entry, tabulate
+from Rattle.raptorq.specs.Matrix use
+    hdpc_last, horner_entry, hdpc_entry_lt, hdpc_entry_ge, parity_step, ind_other, ind_same, tabulate_next, split
+from Rattle.raptorq.crate.needs use
+    matrix-zeros-loop-z-preserved-goal, matrix-hdpc_row-loop-j-init-goal, matrix-hdpc_row-loop-j-preserved-goal,
+    matrix-lt_row-loop-n-init-goal, matrix-lt_row-loop-n-preserved-goal, matrix-lt_row-returns-clause-each-goal,
+    matrix-system_row-loop-c-preserved-goal, matrix-system_row-loop-j-preserved-goal,
+    matrix-system-loop-j-preserved-goal
+
+-- A list with one more entry at the end, read anywhere
+pub pushed_at : (l : List ℕ) (x y : ℕ) → (y < length l) ⊎ (y ≡ length l) ⊎ (length l < y)
+pushed_at l x y = omega
+
+pub matrix-zeros-loop-z-preserved {𝓁} : matrix-zeros-loop-z-preserved-goal {𝓁}
+matrix-zeros-loop-z-preserved known =
+    let inv = known.loop-z.invariant in
+    let out = known.loop-z.out in
+    rw (known.push.ensures.value, known.z.is)
+      (omega (known.loop-z-test.is, inv.0), push_length out 0 ∙ ap (λ m. m + 1) inv.1,
+       λ y.
+         elim (pushed_at out 0 y) [
+           inl b ↦ push_at out 0 y b ∙ inv.2 y
+         | inr (inl e) ↦ push_last out 0 y e
+         | inr (inr gt) ↦ get_or-eq_default (out ++ [ 0 ]) 0 {n = y} (omega (gt, push_length out 0))
+         ])
+
+pub matrix-hdpc_row-loop-j-init {𝓁} : matrix-hdpc_row-loop-j-init-goal {𝓁}
+matrix-hdpc_row-loop-j-init known =
+    let valid = known.ranges.prm-invariant.valid in
+    let kp = known.args.prm.now.k_prime in
+    let ks = known.ks.result in
+    let z = known.zeros-g.result in
+    let pw = known.power-deref_mut.result in
+    let pos : 1 ≤ ks = omega (known.ks.is, valid.8.0) in
+    let g_is : known.borrow-deref_mut.new ≡ set z (ks - 1) pw =
+        sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l (ks - 1) pw) known.deref_mut.ensures.before in
+    let len : length known.borrow-deref_mut.new ≡ ks = rw g_is (length-set z (ks - 1) pw ∙ known.zeros-g.ensures.len) in
+    (known.ks.is, refl, omega (known.j.is, pos), len,
+     λ y lo hi.
+       let at : y ≡ ks - 1 = omega (lo, hi, known.j.is) in
+       rw (g_is, at)
+         (get_or-set_same z (ks - 1) pw 0 (omega (known.zeros-g.ensures.len, pos)) ∙ known.power-deref_mut.ensures.value
+           ∙ sym (hdpc_last kp known.args.r known.args.prm.now.s ks valid.1 known.ks.is pos)))
+
+pub matrix-hdpc_row-loop-j-preserved {𝓁} : matrix-hdpc_row-loop-j-preserved-goal {𝓁}
+matrix-hdpc_row-loop-j-preserved known =
+    let valid = known.ranges.prm-invariant.valid in
+    let inv = known.loop-j.invariant in
+    let kp = known.args.prm.now.k_prime in
+    let r = known.args.r in
+    let ks = known.ks.result in
+    let g = known.loop-j.g in
+    let j = known.loop-j.j in
+    let j2 = known.j-2.result in
+    let v = known.v.result in
+    let next : j2 + 1 ≡ j = omega (known.j-2.is, known.loop-j-test.is) in
+    let read : known.element-value-2.value ≡ hdpc_sum kp r (j2 + 1) (ks - (j2 + 1)) =
+        (elem _ (j2 + 1) _ known.element-value-2.is).0 ∙ ap (λ l. get_or l (j2 + 1) 0) known.deref.ensures.value
+          ∙ inv.4 (j2 + 1) (omega next) (omega (next, inv.2)) in
+    let e6 : known.if-r-r6.m6 ≡ ind (eqb r (rand (j2 + 1) 6 known.args.prm.now.h)) =
+        elim known.if-r-r6.branch [
+          inl way ↦ rw (way.m6-is) (grind (way.if-r-r6.is, known.r6.is, known.rand.ensures.value))
+        | inr way ↦ rw (way.m6-is) (grind (way.if-r-r6.is, known.r6.is, known.rand.ensures.value))
+        ] in
+    let e7 : known.if-r-r6-2.m7
+        ≡ ind (eqb r ((rand (j2 + 1) 6 known.args.prm.now.h + rand (j2 + 1) 7 (known.args.prm.now.h - 1) + 1)
+            % known.args.prm.now.h)) =
+        elim known.if-r-r6-2.branch [
+          inl way ↦
+            rw (way.m7-is)
+              (grind (way.if-r-r6-2.is, known.r6.is, known.r7.is, known.rand.ensures.value, known.rand-2.ensures.value))
+        | inr way ↦
+            rw (way.m7-is)
+              (grind (way.if-r-r6-2.is, known.r6.is, known.r7.is, known.rand.ensures.value, known.rand-2.ensures.value))
+        ] in
+    let value : v ≡ hdpc_sum kp r j2 (ks - j2) =
+        known.v.is ∙ rw (known.twice.ensures.value)
+          (horner_entry kp r j2 known.args.prm.now.h known.args.prm.now.s ks known.if-r-r6.m6 known.if-r-r6-2.m7
+            known.element-value-2.value valid.2 valid.1 inv.0 (omega (next, inv.2)) e6 e7 read) in
+    let g_is : known.borrow-deref_mut-2.new ≡ set g j2 v =
+        sym known.deref_mut-2.ensures.after ∙ known.end-value-2 ∙ ap (λ l. set l j2 v) known.deref_mut-2.ensures.before in
+    (inv.0, inv.1, omega (known.j-2.is, inv.2), rw g_is (length-set g j2 v ∙ inv.3),
+     λ y lo hi.
+       let cases : (y ≡ j2) ⊎ (j2 < y) = omega lo in
+       elim cases [
+         inl e ↦ rw (g_is, e) (get_or-set_same g j2 v 0 (omega (inv.3, known.j-2.is, inv.2)) ∙ value)
+       | inr gt ↦ rw g_is (get_or-set-ne g j2 y v 0 (omega gt) ∙ inv.4 y (omega (gt, next)) hi)
+       ])
+
+pub matrix-lt_row-loop-n-init {𝓁} : matrix-lt_row-loop-n-init-goal {𝓁}
+matrix-lt_row-loop-n-init known =
+    (known.enc_indices-idx.ensures.value, known.l.is, omega, known.zeros-row.ensures.len,
+     λ y hy. rw (known.zeros-row.ensures.each y) (sym (zero-bit_xor (parity y known.enc_indices-idx.result))))
+
+pub matrix-lt_row-loop-n-preserved {𝓁} : matrix-lt_row-loop-n-preserved-goal {𝓁}
+matrix-lt_row-loop-n-preserved known =
+    let inv = known.loop-n.invariant in
+    let idx = known.enc_indices-idx.result in
+    let row = known.loop-n.row in
+    let n = known.loop-n.n in
+    let q = known.q.result in
+    let found : get_elem? idx n ≡ Some q =
+        rw (known.q.is) (ap (λ l. get_elem? l n) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let split_drop : drop n idx ≡ q ∷ drop (n + 1) idx = drop_next idx n found in
+    let rest = drop (n + 1) idx in
+    let old : (y : ℕ) → y < known.l.result → parity y idx ≡ bit_xor (get_or row y 0) (parity y (q ∷ rest)) =
+        λ y hy. inv.4 y hy ∙ ap (λ m. bit_xor (get_or row y 0) (parity y m)) split_drop in
+    let more : n + 1 ≤ length idx = omega (known.loop-n-test.is, known.len.ensures.value) in
+    elim known.if-q-l.branch [
+      inl way ↦
+        let v = way.v.result in
+        let rq : way.element-value-2.value ≡ get_or row q 0 =
+            (elem _ q _ way.element-value-2.is).0 ∙ ap (λ l. get_or l q 0) way.deref-then-q-l.ensures.value in
+        let r_is : known.if-q-l.row ≡ set row q v =
+            way.row-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ l. set l q v) way.deref_mut.ensures.before in
+        rw (r_is, known.n.is)
+          (inv.0, inv.1, more, length-set row q v ∙ inv.3,
+           λ y hy.
+             let cases : (q ≡ y) ⊎ (q ≢ y) = omega in
+             elim cases [
+               inl e ↦
+                 parity_step _ (get_or row y 0) (get_or (set row q v) y 0) q y rest (old y hy)
+                   (subst (λ z. get_or (set row q v) z 0 ≡ bit_xor (get_or row z 0) (ind (eqb q z))) e
+                     (get_or-set_same row q v 0 (omega (inv.3, way.if-q-l.is)) ∙ way.v.is ∙ ap (λ a. bit_xor a 1) rq
+                       ∙ ind_same (get_or row q 0) q q refl))
+             | inr ne ↦
+                 parity_step _ (get_or row y 0) (get_or (set row q v) y 0) q y rest (old y hy)
+                   (get_or-set-ne row q y v 0 ne ∙ ind_other (get_or row y 0) q y ne)
+             ])
+    | inr way ↦
+        rw (way.row-is, known.n.is)
+          (inv.0, inv.1, more, inv.3,
+           λ y hy.
+             let ne : q ≢ y = λ e. absurd (omega (e, hy, way.if-q-l.is)) in
+             parity_step _ (get_or row y 0) (get_or row y 0) q y rest (old y hy) (ind_other (get_or row y 0) q y ne))
+    ]
+
+pub matrix-lt_row-returns-clause-each {𝓁} : matrix-lt_row-returns-clause-each-goal {𝓁}
+matrix-lt_row-returns-clause-each known j hj =
+    let inv = known.loop-n.invariant in
+    let gone : drop known.loop-n.n known.enc_indices-idx.result ≡ [] =
+        drop_of_length-le known.enc_indices-idx.result (omega (known.loop-n-test.is, known.len.ensures.value)) in
+    let row = known.loop-n.row in
+    let idx = known.enc_indices-idx.result in
+    let at : get_or row j 0 ≡ parity j idx =
+        sym (bit_xor-zero (get_or row j 0)) ∙ ap (λ m. bit_xor (get_or row j 0) (parity j m)) (sym gone)
+          ∙ sym (inv.4 j (omega (hj, inv.1))) in
+    at ∙ ap (parity j) inv.0
+
+pub matrix-system_row-loop-c-preserved {𝓁} : matrix-system_row-loop-c-preserved-goal {𝓁}
+matrix-system_row-loop-c-preserved known =
+    let inv = known.loop-c.invariant in
+    let row = known.loop-c.row in
+    let v = known.ldpc_entry.result in
+    rw (known.push.ensures.value, known.c.is)
+      (inv.0, omega (known.loop-c-test.is, known.l.is, inv.0), push_length row v ∙ ap (λ m. m + 1) inv.2,
+       λ y hy.
+         let cases : (y < known.loop-c.c) ⊎ (y ≡ known.loop-c.c) = omega hy in
+         elim cases [
+           inl b ↦ push_at row v y (omega (b, inv.2)) ∙ inv.3 y b
+         | inr e ↦ push_last row v y (omega (e, inv.2)) ∙ rw e known.ldpc_entry.ensures.value
+         ])
+
+pub matrix-system_row-loop-j-preserved {𝓁} : matrix-system_row-loop-j-preserved-goal {𝓁}
+matrix-system_row-loop-j-preserved known =
+    let valid = known.ranges.prm-invariant.valid in
+    let inv = known.loop-j.invariant in
+    let kp = known.args.prm.now.k_prime in
+    let row = known.loop-j.row in
+    let j = known.loop-j.j in
+    let ks = known.ks.result in
+    let r = known.r.result in
+    let v = known.if-j-ks.v in
+    let entry : v ≡ hdpc_entry kp r j =
+        elim known.if-j-ks.branch [
+          inl way ↦
+            way.v-is ∙ (elem _ j _ way.element-value.is).0 ∙ ap (λ l. get_or l j 0) way.deref-v.ensures.value
+              ∙ known.hdpc_row-g.ensures.each j (omega (way.if-j-ks.is, known.ks.is))
+              ∙ ap (λ n. hdpc_sum kp r j (n - j)) (sym known.ks.is)
+              ∙ sym (hdpc_entry_lt kp r j known.args.prm.now.s ks valid.1 known.ks.is way.if-j-ks.is)
+        | inr way ↦
+            way.v-is
+              ∙ elim way.if-j-r.branch [
+                  inl w2 ↦ w2.v-is ∙ grind (w2.if-j-r.is)
+                | inr w2 ↦ w2.v-is ∙ grind (w2.if-j-r.is)
+                ]
+              ∙ sym (hdpc_entry_ge kp r j known.args.prm.now.s ks valid.1 known.ks.is way.if-j-ks.is)
+        ] in
+    rw (known.push-then-i-s.ensures.value, known.j.is)
+      (inv.0, inv.1, inv.2, inv.3, omega (known.loop-j-test.is, known.l.is, inv.0), push_length row v ∙ ap (λ m. m + 1) inv.5,
+       inv.6, inv.7,
+       λ y hy.
+         let cases : (y < j) ⊎ (y ≡ j) = omega hy in
+         elim cases [
+           inl b ↦ push_at row v y (omega (b, inv.5)) ∙ inv.8 y b
+         | inr e ↦ push_last row v y (omega (e, inv.5)) ∙ rw e entry
+         ])
+
+pub matrix-system-loop-j-preserved {𝓁} : matrix-system-loop-j-preserved-goal {𝓁}
+matrix-system-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let kp = known.args.prm.now.k_prime in
+    let xs = known.args.isis.now in
+    let l = known.l.result in
+    let i = known.loop-i.i in
+    let j = known.loop-j.j in
+    let out = known.loop-j.out in
+    let row = known.system_row-row.result in
+    let v = known.element-value.value in
+    let f : ℕ → ℕ = λ p. system_entry kp xs (p / l) (p % l) in
+    let sp = split i j l (omega (known.loop-j-test.is, known.l.is, inv.0)) in
+    let read : v ≡ f (i * l + j) =
+        (elem _ j _ known.element-value.is).0 ∙ ap (λ m. get_or m j 0) known.deref.ensures.value
+          ∙ inv.5 j (omega (known.loop-j-test.is, known.l.is, inv.0)) ∙ rw (sp.0, sp.1) refl in
+    let grown : out ++ [ v ] ≡ tabulate (i * l + (j + 1)) f =
+        rw (inv.6, read) (sym (tabulate_next (i * l + j) (i * l + (j + 1)) f (omega))) in
+    rw (known.push.ensures.value, known.j.is)
+      (inv.0, inv.1, inv.2, omega (known.loop-j-test.is, known.l.is, inv.0), inv.4, inv.5, grown)
